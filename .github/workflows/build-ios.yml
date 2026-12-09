@@ -1,0 +1,188 @@
+name: Build iOS (Tests & Unsigned IPA)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Test WGPSCore, iOS Simulator & Package Unsigned WGPS.ipa
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print toolchain info
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run WGPSCore SwiftPM unit tests
+        run: |
+          cd WGPSCore
+          swift test
+
+      - name: Install XcodeGen & generate WGPS.xcodeproj
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          test -d WGPS.xcodeproj
+          xcodebuild -resolvePackageDependencies -project WGPS.xcodeproj -scheme WGPS
+
+      - name: Select available iPhone Simulator (prefer iPhone 14 Pro Max)
+        id: sim
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"],
+              text=True,
+          )
+          data = json.loads(raw)
+
+          def ios_version_key(runtime_id: str):
+              m = re.search(r"iOS-(\d+)-(\d+)(?:-(\d+))?", runtime_id)
+              if not m:
+                  return None
+              return tuple(int(g) for g in m.groups(default="0"))
+
+          candidates = []
+          for runtime_id, devices in data.get("devices", {}).items():
+              ver = ios_version_key(runtime_id)
+              if ver is None:
+                  continue
+              for dev in devices:
+                  if not dev.get("isAvailable", False):
+                      continue
+                  name = dev.get("name", "")
+                  if not name.startswith("iPhone"):
+                      continue
+                  candidates.append((ver, name, dev["udid"], runtime_id))
+
+          if not candidates:
+              print("ERROR: No available iPhone simulator found.", file=sys.stderr)
+              sys.exit(1)
+
+          # Prefer exact "iPhone 14 Pro Max" on latest iOS runtime; otherwise latest iPhone model on latest runtime.
+          exact_14pm = [c for c in candidates if c[1] == "iPhone 14 Pro Max"]
+          if exact_14pm:
+              exact_14pm.sort(key=lambda c: c[0], reverse=True)
+              chosen = exact_14pm[0]
+          else:
+              def model_rank(name: str):
+                  nums = [int(n) for n in re.findall(r"\d+", name)]
+                  gen = nums[0] if nums else 0
+                  tier = 3 if "Pro Max" in name else (2 if "Pro" in name else (1 if "Plus" in name else 0))
+                  return (gen, tier, name)
+              candidates.sort(key=lambda c: (c[0], model_rank(c[1])), reverse=True)
+              chosen = candidates[0]
+
+          ver, name, udid, runtime_id = chosen
+          print(f"Selected simulator: {name} ({udid}) on {runtime_id}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"udid={udid}\n")
+              fh.write(f"name={name}\n")
+          PY
+
+      - name: Build & test WGPS on iOS Simulator
+        run: |
+          xcodebuild test \
+            -project WGPS.xcodeproj \
+            -scheme WGPS \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$PWD/build/DerivedData-sim" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build Release arm64 iOS device app (unsigned)
+        run: |
+          rm -rf build/Release-iphoneos build/DerivedData-device
+          xcodebuild build \
+            -project WGPS.xcodeproj \
+            -scheme WGPS \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            -derivedDataPath "$PWD/build/DerivedData-device" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p build/Release-iphoneos
+          cp -R "build/DerivedData-device/Build/Products/Release-iphoneos/WGPS.app" "build/Release-iphoneos/WGPS.app"
+
+      - name: Package & verify unsigned dist/WGPS.ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Release-iphoneos/WGPS.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -f "$APP_PATH/WGPS"
+
+          rm -rf Payload dist
+          mkdir -p Payload dist
+          cp -R "$APP_PATH" Payload/WGPS.app
+          rm -rf Payload/WGPS.app/_CodeSignature
+          zip -r -y dist/WGPS.ipa Payload
+
+          echo "=== Verify Info.plist ==="
+          plutil -lint Payload/WGPS.app/Info.plist
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/WGPS.app/Info.plist)
+          DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" Payload/WGPS.app/Info.plist)
+          URL_SCHEME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" Payload/WGPS.app/Info.plist)
+          BG_MODES=$(/usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" Payload/WGPS.app/Info.plist)
+          echo "CFBundleIdentifier=$BUNDLE_ID"
+          echo "CFBundleDisplayName=$DISPLAY_NAME"
+          echo "CFBundleURLScheme=$URL_SCHEME"
+          echo "UIBackgroundModes=$BG_MODES"
+          test "$BUNDLE_ID" = "com.iannwendy.wgps"
+          test "$DISPLAY_NAME" = "WGPS"
+          test "$URL_SCHEME" = "wgps"
+          echo "$BG_MODES" | grep -q "audio"
+          echo "$BG_MODES" | grep -q "location"
+          if echo "$BG_MODES" | grep -q "processing"; then
+            echo "ERROR: Unused background mode 'processing' found in Info.plist!"
+            exit 1
+          fi
+
+          echo "=== Verify arm64 binary slice ==="
+          LIPO_OUT=$(lipo -info Payload/WGPS.app/WGPS)
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "arm64"
+          if echo "$LIPO_OUT" | grep -q "x86_64"; then
+            echo "ERROR: Unexpected x86_64 slice in device binary!"
+            exit 1
+          fi
+
+          echo "=== Verify zero macOS sandbox / hardcoded get-task-allow entitlements ==="
+          if find Payload/WGPS.app -name "*.entitlements" | grep -q .; then
+            echo "ERROR: Unexpected .entitlements file bundled inside WGPS.app"
+            exit 1
+          fi
+          ENT_OUT=$(codesign -d --entitlements :- Payload/WGPS.app 2>&1 || true)
+          echo "$ENT_OUT"
+          if echo "$ENT_OUT" | grep -E "com\.apple\.security\.network|get-task-allow"; then
+            echo "ERROR: Forbidden entitlement found in WGPS.app!"
+            exit 1
+          fi
+
+          ls -lh dist/WGPS.ipa
+
+      - name: Upload unsigned WGPS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WGPS-unsigned-ipa
+          path: dist/WGPS.ipa
+          if-no-files-found: error
+          retention-days: 30

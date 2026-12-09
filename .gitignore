@@ -1,6 +1,8 @@
 build/
+dist/
 .DerivedData/
 DerivedData/
+WGPS.xcodeproj/
 *.xcuserstate
 xcuserdata/
 .DS_Store
