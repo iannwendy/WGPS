@@ -372,22 +372,27 @@ public struct RoutePhysicsEngine: Sendable {
         }
 
         // 4. Gentle arrival braking into final destination when not looping.
+        let aPlanStop = aBrake * 0.80
+        let aPlanCurve = aBrake * 0.85
+
         if !realism.loopRoute {
             let remainingToEnd = max(0.0, route.totalDistance - distanceTraveled)
             let arrivalTarget = min(1.5, baseCruiseSpeedMPS)
             let dArrival = Self.brakingDistance(
                 currentSpeed: speedMPS,
                 targetSpeed: arrivalTarget,
-                brakingDecel: aBrake
+                brakingDecel: aPlanCurve
             )
             if remainingToEnd <= dArrival {
-                let vEnd = sqrt(arrivalTarget * arrivalTarget + 2.0 * aBrake * remainingToEnd)
+                let vEnd = sqrt(arrivalTarget * arrivalTarget + 2.0 * aPlanCurve * remainingToEnd)
                 vDesired = min(vDesired, vEnd)
             }
         }
 
         // 5. Event lookahead across upcoming unvisited curves and junctions.
-        let dStopZero = Self.brakingDistance(currentSpeed: speedMPS, targetSpeed: 0.0, brakingDecel: aBrake)
+        // Plan stopping envelopes with 20% deceleration headroom (`aPlanStop = 0.80 * aBrake`)
+        // so discrete Euler ticks (`dt = 0.25s`) track the braking parabola smoothly down to creep speed.
+        let dStopZero = Self.brakingDistance(currentSpeed: speedMPS, targetSpeed: 0.0, brakingDecel: aPlanStop)
         let decisionHorizon = dStopZero + 25.0
 
         for event in route.events where !passedEventIds.contains(event.id) {
@@ -419,9 +424,9 @@ public struct RoutePhysicsEngine: Sendable {
                 }
 
                 if remainingToEvent <= dStopZero {
-                    // Exact Mirrage braking curve with small forward creep floor until entering the stop zone.
-                    let rawBrakeSpeed = sqrt(max(0.0, 2.0 * aBrake * max(0.0, remainingToEvent - 1.5)))
-                    let vBrake = max(0.5, rawBrakeSpeed)
+                    // Mirrage braking parabola with discrete-tick headroom and gentle creep floor until stop zone.
+                    let rawBrakeSpeed = sqrt(max(0.0, 2.0 * aPlanStop * max(0.0, remainingToEvent - 2.0)))
+                    let vBrake = max(0.4, rawBrakeSpeed)
                     if vBrake < vDesired {
                         vDesired = vBrake
                         nextPhase = .slowingForJunction
@@ -435,10 +440,10 @@ public struct RoutePhysicsEngine: Sendable {
                 let dStopCorner = Self.brakingDistance(
                     currentSpeed: speedMPS,
                     targetSpeed: vCorner,
-                    brakingDecel: aBrake
+                    brakingDecel: aPlanCurve
                 )
                 if remainingToEvent <= dStopCorner {
-                    let vCurve = sqrt(vCorner * vCorner + 2.0 * aBrake * remainingToEvent)
+                    let vCurve = sqrt(vCorner * vCorner + 2.0 * aPlanCurve * remainingToEvent)
                     if vCurve < vDesired {
                         vDesired = vCurve
                         if vDesired < vCruise * 0.72 {
