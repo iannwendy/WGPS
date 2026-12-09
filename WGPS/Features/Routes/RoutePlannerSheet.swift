@@ -951,7 +951,23 @@ struct RoutePlannerSheet: View {
         }
         session.updateRealism(localRealism)
         session.setSpeedOverride(mps: localSpeedOverrideMPS)
-        session.startRoute(route, mode: selectedMode, pairingPath: pairing.pairingPath)
+        let rawDestinationName = waypoints.last?.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDestinationName: String? = {
+            if let rawDestinationName, !rawDestinationName.isEmpty {
+                return rawDestinationName
+            }
+            if let customRouteName {
+                let trimmed = customRouteName.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+            return nil
+        }()
+        session.startRoute(
+            route,
+            mode: selectedMode,
+            destinationName: resolvedDestinationName,
+            pairingPath: pairing.pairingPath
+        )
         previewRoute = nil
         onRouteStarted(route)
         dismiss()
@@ -967,9 +983,10 @@ struct RoutePlannerSheet: View {
 
 // MARK: - Waypoint Search & Coordinate Picker Sheet
 
-private struct WaypointSearchSheet: View {
+struct WaypointSearchSheet: View {
     let title: String
     let anchorCoordinate: CLLocationCoordinate2D?
+    var anchorLabel: String = "Current location"
     let favorites: [SavedPlace]
     var onSelect: (String, CLLocationCoordinate2D) -> Void
 
@@ -999,6 +1016,8 @@ private struct WaypointSearchSheet: View {
                             .onSubmit {
                                 if let coord = parsedCoordinate {
                                     selectCoordinate(coord)
+                                } else if let first = completer.results.first {
+                                    resolve(first)
                                 }
                             }
                         if !query.isEmpty {
@@ -1060,9 +1079,9 @@ private struct WaypointSearchSheet: View {
                     if let anchor = anchorCoordinate {
                         Section("Quick Pick") {
                             Button {
-                                onSelect("Current location", anchor)
+                                onSelect(anchorLabel, anchor)
                             } label: {
-                                Label("Use current location", systemImage: "location.fill")
+                                Label("Use \(anchorLabel.lowercased())", systemImage: "location.fill")
                                     .foregroundStyle(WGPSTheme.mint)
                             }
                         }

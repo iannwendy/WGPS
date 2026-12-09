@@ -39,16 +39,44 @@ struct MapHomeView: View {
     @State private var lastClipboardChangeCount = -1
     @State private var hasClipboardText = false
 
-    // Route preview & modal presentation
+    // Route preview, live Google Maps-style chooser & modal presentation
     @State private var previewRoute: SimulatedRoute?
     @State private var routeSheetContext: RouteSheetContext?
     @State private var showPlacesSheet = false
     @State private var showSettingsSheet = false
+    @State private var showStepsSheet = false
     @State private var droppedReasonAlert: String?
+
+    // Live Multi-Route Chooser State
+    @State private var isRouteChooserActive = false
+    @State private var chooserStart: (name: String, coordinate: CLLocationCoordinate2D)?
+    @State private var chooserDestination: (name: String, coordinate: CLLocationCoordinate2D)?
+    @State private var chooserMode: TravelMode = .drive
+    @State private var chooserSpeedOverrideMPS: Double? = nil
+    @State private var chooserTrafficStopsEnabled = true
+    @State private var chooserUserEditedTrafficStops = false
+    @State private var chooserOptions: [RouteOption] = []
+    @State private var selectedRouteOptionID: UUID? = nil
+    @State private var isLoadingChooserRoutes = false
+    @State private var chooserErrorMessage: String? = nil
+    @State private var chooserBuildGeneration: UInt64 = 0
+    @State private var chooserBuildTask: Task<Void, Never>?
+    @State private var chooserSearchTarget: ChooserEndpoint? = nil
+    @State private var showChooserSaveAlert = false
+    @State private var chooserSaveRouteName = ""
+    @State private var chooserSavedBannerVisible = false
+    @State private var chooserSavedFeedbackTask: Task<Void, Never>?
 
     // Transient feedback toast
     @State private var toastMessage: String?
     @State private var toastTask: Task<Void, Never>?
+
+    private enum ChooserEndpoint: String, Identifiable {
+        case start
+        case destination
+
+        var id: String { rawValue }
+    }
 
     private struct RouteSheetContext: Identifiable {
         let id = UUID()
@@ -128,6 +156,11 @@ struct MapHomeView: View {
         session.activeRoute ?? previewRoute
     }
 
+    private var selectedChooserOption: RouteOption? {
+        guard let selectedRouteOptionID else { return chooserOptions.first }
+        return chooserOptions.first(where: { $0.id == selectedRouteOptionID }) ?? chooserOptions.first
+    }
+
     var body: some View {
         ZStack {
             // MARK: - Full-Bleed MapKit Layer
@@ -135,8 +168,83 @@ struct MapHomeView: View {
                 Map(position: $position) {
                     UserAnnotation()
 
-                    // Active or Preview Road-Snapped Route
-                    if let route = displayedRoute, route.coordinates.count > 1 {
+                    // Live Multi-Route Chooser Mode OR Active / Preview Road-Snapped Route
+                    if isRouteChooserActive && !session.isRouteActive {
+                        // Unselected alternate routes drawn underneath in translucent cool grey/white
+                        ForEach(chooserOptions.filter { $0.id != selectedChooserOption?.id }) { option in
+                            if option.route.coordinates.count > 1 {
+                                MapPolyline(coordinates: option.route.coordinates.map(\.clCoordinate))
+                                    .stroke(
+                                        Color.white.opacity(0.32),
+                                        style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
+                                    )
+                            }
+                        }
+
+                        // Selected route drawn on top in bright glowing mint
+                        if let selected = selectedChooserOption, selected.route.coordinates.count > 1 {
+                            MapPolyline(coordinates: selected.route.coordinates.map(\.clCoordinate))
+                                .stroke(
+                                    WGPSTheme.mint.opacity(0.28),
+                                    style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round)
+                                )
+                            MapPolyline(coordinates: selected.route.coordinates.map(\.clCoordinate))
+                                .stroke(
+                                    WGPSTheme.mint,
+                                    style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
+                                )
+
+                            // Detected Junction Amber Markers
+                            ForEach(selected.route.events.filter { $0.kind == .junction }) { event in
+                                Annotation("", coordinate: event.coordinate.clCoordinate, anchor: .center) {
+                                    junctionMarker(for: event)
+                                }
+                            }
+
+                            // Start Dot
+                            if let startCoord = selected.route.coordinates.first?.clCoordinate {
+                                Annotation("", coordinate: startCoord, anchor: .center) {
+                                    routeStartMarker
+                                }
+                            }
+
+                            // Destination Pin
+                            if let destCoord = selected.route.coordinates.last?.clCoordinate {
+                                Annotation("", coordinate: destCoord, anchor: .bottom) {
+                                    destinationMarker
+                                }
+                            }
+                        } else {
+                            if let startCoord = chooserStart?.coordinate {
+                                Annotation("", coordinate: startCoord, anchor: .center) {
+                                    routeStartMarker
+                                }
+                            }
+                            if let destCoord = chooserDestination?.coordinate {
+                                Annotation("", coordinate: destCoord, anchor: .bottom) {
+                                    destinationMarker
+                                }
+                            }
+                        }
+
+                        // Tappable Floating ETA Pills on Alternate Routes
+                        ForEach(chooserOptions.filter { $0.id != selectedChooserOption?.id }) { option in
+                            if option.route.coordinates.count > 1 {
+                                Annotation("", coordinate: option.midpointCoordinate, anchor: .center) {
+                                    routeETAPill(for: option, isSelected: false)
+                                }
+                            }
+                        }
+
+                        // Selected Route Floating ETA Pill (shown above alternates when comparing routes)
+                        if chooserOptions.count > 1,
+                           let selected = selectedChooserOption,
+                           selected.route.coordinates.count > 1 {
+                            Annotation("", coordinate: selected.midpointCoordinate, anchor: .center) {
+                                routeETAPill(for: selected, isSelected: true)
+                            }
+                        }
+                    } else if let route = displayedRoute, route.coordinates.count > 1 {
                         MapPolyline(coordinates: route.coordinates.map(\.clCoordinate))
                             .stroke(
                                 WGPSTheme.routeRemaining,
@@ -169,8 +277,8 @@ struct MapHomeView: View {
                         }
                     }
 
-                    // Dropped Target Pin (hidden during Aim Mode and active routes)
-                    if !isAimMode, !session.isRouteActive, let pin = selectedPin {
+                    // Dropped Target Pin (hidden during Aim Mode, Route Chooser Mode, and active routes)
+                    if !isAimMode, !isRouteChooserActive, !session.isRouteActive, let pin = selectedPin {
                         Annotation("", coordinate: pin, anchor: .bottom) {
                             MapDropPin(
                                 selected: pinSelected,
@@ -251,6 +359,15 @@ struct MapHomeView: View {
                     guard !suppressNextMapTap, !isDraggingPin, !isAimMode, !session.isRouteActive else {
                         return
                     }
+                    if isRouteChooserActive {
+                        // In Chooser Mode without a destination yet, tapping the map picks the destination immediately.
+                        guard chooserDestination == nil,
+                              let coord = proxy.convert(point, from: GlobalCoordinateSpace.global) else {
+                            return
+                        }
+                        pickChooserDestinationFromMap(coord)
+                        return
+                    }
                     pinSelected = false
                     if let coord = proxy.convert(point, from: GlobalCoordinateSpace.global) {
                         dropPin(at: coord, name: nil)
@@ -260,7 +377,7 @@ struct MapHomeView: View {
             .background(WGPSTheme.background.ignoresSafeArea())
 
             // MARK: - Center-Pin Aim Mode Reticle
-            if isAimMode && !session.isRouteActive {
+            if isAimMode && !isRouteChooserActive && !session.isRouteActive {
                 AimReticleOverlay(coordinate: aimCoordinate ?? mapCenterCoordinate)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
@@ -282,11 +399,37 @@ struct MapHomeView: View {
 
                 Spacer(minLength: 8)
 
-                // Right-side vertical controls (and floating joystick when active)
+                // Floating Re-center pill (when navigating & panned away), Joystick, and Right-side vertical controls
                 HStack(alignment: .bottom) {
+                    if session.isRouteActive && !isFollowing3D {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            isFollowing3D = true
+                            snapCameraTo3D()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "location.north.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(WGPSTheme.mint)
+                                Text("Re-center")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .wgpsGlass(.regular, in: Capsule())
+                            .overlay(Capsule().stroke(WGPSTheme.mint.opacity(0.38), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
+                        .accessibilityLabel("Re-center 3D navigation camera")
+                    }
+
                     Spacer(minLength: 0)
 
-                    if session.isJoystickActive && !session.isRouteActive {
+                    if session.isJoystickActive && !session.isRouteActive && !isRouteChooserActive {
                         JoystickPad()
                             .padding(.trailing, 8)
                             .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
@@ -297,7 +440,7 @@ struct MapHomeView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
 
-                // Bottom HUD (Route active) OR Fixed Teleport Tray
+                // Bottom HUD (Route active) OR Live Route Chooser OR Fixed Teleport Tray
                 Group {
                     if session.isRouteActive {
                         SimulationHUDView(isFollowing3D: $isFollowing3D) {
@@ -305,6 +448,53 @@ struct MapHomeView: View {
                                 snapCameraTo3D()
                             }
                         }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if isRouteChooserActive {
+                        RouteChooserOverlayView(
+                            startName: chooserStart?.name,
+                            destinationName: chooserDestination?.name,
+                            canSaveRoute: chooserStart?.coordinate != nil && chooserDestination?.coordinate != nil,
+                            options: chooserOptions,
+                            selectedOptionID: selectedRouteOptionID,
+                            isLoading: isLoadingChooserRoutes,
+                            errorMessage: chooserErrorMessage,
+                            useImperial: session.realism.useImperialUnits,
+                            selectedMode: $chooserMode,
+                            trafficStopsEnabled: Binding(
+                                get: { chooserTrafficStopsEnabled },
+                                set: { enabled in
+                                    chooserUserEditedTrafficStops = true
+                                    chooserTrafficStopsEnabled = enabled
+                                }
+                            ),
+                            speedOverrideMPS: $chooserSpeedOverrideMPS,
+                            savedBannerVisible: chooserSavedBannerVisible,
+                            onSelectMode: { mode in
+                                handleChooserModeChanged(mode)
+                            },
+                            onSelectOption: { option in
+                                selectedRouteOptionID = option.id
+                            },
+                            onSwapEndpoints: {
+                                swapChooserEndpoints()
+                            },
+                            onOpenMultiStopPlanner: {
+                                openMultiStopPlannerFromChooser()
+                            },
+                            onSaveRoute: {
+                                chooserSaveRouteName = suggestedChooserRouteName()
+                                showChooserSaveAlert = true
+                            },
+                            onRetry: {
+                                recalculateChooserRoutes()
+                            },
+                            onStartNavigation: { option in
+                                startNavigationFromChooser(option)
+                            },
+                            onClose: {
+                                exitRouteChooser()
+                            }
+                        )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         fixedTeleportTray
@@ -316,11 +506,18 @@ struct MapHomeView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: session.isRouteActive)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isRouteChooserActive)
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isFollowing3D)
         .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isAimMode)
         .animation(.spring(response: 0.28, dampingFraction: 0.82), value: session.isJoystickActive)
         .onAppear {
             session.startLocationUpdates()
             refreshClipboardPresence(readValue: false)
+        }
+        .onDisappear {
+            chooserBuildTask?.cancel()
+            chooserSavedFeedbackTask?.cancel()
+            toastTask?.cancel()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -343,8 +540,12 @@ struct MapHomeView: View {
                 isAimMode = false
                 previewRoute = nil
                 spoofedPlaceName = nil
+                exitRouteChooser()
+                isFollowing3D = true
+                snapCameraTo3D()
             } else {
                 isFollowing3D = false
+                showStepsSheet = false
             }
         }
         .onChange(of: session.connectionState) { _, state in
@@ -370,6 +571,13 @@ struct MapHomeView: View {
         .sheet(item: $routeSheetContext, onDismiss: {
             if !session.isRouteActive {
                 previewRoute = nil
+                if isRouteChooserActive,
+                   chooserOptions.isEmpty,
+                   chooserErrorMessage == nil,
+                   chooserStart != nil,
+                   chooserDestination != nil {
+                    recalculateChooserRoutes()
+                }
             }
         }) { ctx in
             RoutePlannerSheet(
@@ -379,16 +587,63 @@ struct MapHomeView: View {
                 initialImportedRoute: ctx.importedRoute,
                 previewRoute: $previewRoute
             ) { route in
-                focusCameraOnRouteStart(route)
+                exitRouteChooser()
+                engage3DNavigationCamera(for: route)
             }
             .environmentObject(session)
             .environmentObject(pairing)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(item: $chooserSearchTarget) { target in
+            let anchor = session.effectiveAnchorCoordinate ?? mapCenterCoordinate
+            let anchorLabel: String = {
+                if session.isSpoofing {
+                    return spoofedPlaceName ?? "Current spoof"
+                }
+                if session.lastRealCoordinate != nil {
+                    return "Current location"
+                }
+                return "Map center"
+            }()
+            WaypointSearchSheet(
+                title: target == .start ? "Choose Start" : "Choose Destination",
+                anchorCoordinate: anchor,
+                anchorLabel: anchorLabel,
+                favorites: session.favorites
+            ) { name, coord in
+                switch target {
+                case .start:
+                    chooserStart = (name: name, coordinate: coord)
+                case .destination:
+                    chooserDestination = (name: name, coordinate: coord)
+                    selectedPin = coord
+                    selectedPinName = name
+                }
+                chooserSearchTarget = nil
+                recalculateChooserRoutes()
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showStepsSheet) {
+            StepsListSheet(
+                steps: session.activeRoute?.navigationSteps ?? [],
+                currentStepIndex: session.activeNavigation?.currentStepIndex,
+                distanceToCurrentManeuver: session.activeNavigation?.distanceToManeuver,
+                destinationName: session.routeDestinationName,
+                routeName: session.activeRoute?.name ?? "",
+                totalDistance: session.activeRoute?.totalDistance ?? 0,
+                remainingDistance: session.routeSnapshot?.remainingDistance,
+                etaSeconds: session.routeSnapshot?.etaSeconds,
+                useImperial: session.realism.useImperialUnits
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showPlacesSheet) {
             PlacesSheetView(
                 onSelectPlace: { place in
+                    exitRouteChooser()
                     isAimMode = false
                     selectedPin = place.coordinate
                     selectedPinName = place.name
@@ -396,9 +651,10 @@ struct MapHomeView: View {
                     performTeleport(to: place.coordinate, name: place.name)
                 },
                 onRouteToPlace: { place in
-                    openRoutePlanner(destinationName: place.name, destinationCoord: place.coordinate)
+                    enterRouteChooser(destinationName: place.name, destinationCoord: place.coordinate)
                 },
                 onSelectSavedRoute: { saved in
+                    exitRouteChooser()
                     routeSheetContext = RouteSheetContext(savedRoute: saved)
                 }
             )
@@ -411,6 +667,15 @@ struct MapHomeView: View {
             SettingsView()
                 .environmentObject(session)
                 .environmentObject(pairing)
+        }
+        .alert("Save Route", isPresented: $showChooserSaveAlert) {
+            TextField("Route name", text: $chooserSaveRouteName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                commitChooserSaveRoute()
+            }
+        } message: {
+            Text("Save this route and travel mode for one-tap replay later.")
         }
         .alert("Connection Lost", isPresented: Binding(
             get: { droppedReasonAlert != nil },
@@ -434,41 +699,77 @@ struct MapHomeView: View {
         }
     }
 
-    // MARK: - Top Stack (Search Bar + Paste Chip + Status Chip)
+    // MARK: - Top Stack (Turn-by-Turn Banner OR Route Chooser Card OR Search Bar)
 
+    @ViewBuilder
     private var topChrome: some View {
-        VStack(spacing: 8) {
-            searchBar
+        if session.isRouteActive {
+            VStack(spacing: 8) {
+                TurnByTurnBannerView {
+                    showStepsSheet = true
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
 
-            if isSearchDropdownVisible {
-                searchDropdown
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            } else {
-                HStack(spacing: 8) {
+                if shouldShowConnectionChipDuringNavigation {
                     statusChip
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        } else if isRouteChooserActive {
+            RouteChooserTopCard(
+                startName: chooserStart?.name,
+                destinationName: chooserDestination?.name,
+                onTapStart: {
+                    chooserSearchTarget = .start
+                },
+                onTapDestination: {
+                    chooserSearchTarget = .destination
+                }
+            )
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else {
+            VStack(spacing: 8) {
+                searchBar
 
-                    if let clipCoord = clipboardCoordinate, searchText.isEmpty {
-                        Button {
-                            jumpToCoordinate(clipCoord)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "doc.on.clipboard.fill")
-                                    .font(.caption2.weight(.semibold))
-                                Text("Paste coords")
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
+                if isSearchDropdownVisible {
+                    searchDropdown
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else {
+                    HStack(spacing: 8) {
+                        statusChip
+
+                        if let clipCoord = clipboardCoordinate, searchText.isEmpty {
+                            Button {
+                                jumpToCoordinate(clipCoord)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "doc.on.clipboard.fill")
+                                        .font(.caption2.weight(.semibold))
+                                    Text("Paste coords")
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(WGPSTheme.mintInk)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(WGPSTheme.mint))
+                                .contentShape(Capsule())
                             }
-                            .foregroundStyle(WGPSTheme.mintInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(WGPSTheme.mint))
-                            .contentShape(Capsule())
+                            .buttonStyle(.plain)
+                            .transition(.scale.combined(with: .opacity))
                         }
-                        .buttonStyle(.plain)
-                        .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
+        }
+    }
+
+    private var shouldShowConnectionChipDuringNavigation: Bool {
+        switch session.connectionState {
+        case .connecting, .reconnecting, .dropped:
+            return true
+        case .idle, .spoofing:
+            return false
         }
     }
 
@@ -739,12 +1040,18 @@ struct MapHomeView: View {
     private var rightVerticalControls: some View {
         VStack(spacing: 4) {
             verticalControlButton(
-                icon: "location.fill",
+                icon: isRouteChooserActive && !chooserOptions.isEmpty ? "viewfinder" : "location.fill",
                 active: isFollowing3D,
-                label: "Center on active location"
+                label: isRouteChooserActive && !chooserOptions.isEmpty
+                    ? "Fit route overview"
+                    : "Center on active location"
             ) {
                 searchFocused = false
-                centerOnActiveLocation()
+                if isRouteChooserActive && !chooserOptions.isEmpty {
+                    frameCameraForRouteOptions(chooserOptions)
+                } else {
+                    centerOnActiveLocation()
+                }
             }
 
             controlDivider
@@ -758,7 +1065,7 @@ struct MapHomeView: View {
                 showToast(mapStyleLabel)
             }
 
-            if !session.isRouteActive {
+            if !session.isRouteActive && !isRouteChooserActive {
                 controlDivider
 
                 verticalControlButton(
@@ -770,22 +1077,28 @@ struct MapHomeView: View {
                 }
             }
 
-            controlDivider
+            if !isRouteChooserActive {
+                controlDivider
 
-            verticalControlButton(
-                icon: "point.topleft.down.to.point.bottomright.curvepath",
-                active: session.isRouteActive,
-                label: "Open route planner"
-            ) {
-                searchFocused = false
-                let dest = explicitDestinationCoordinate
-                openRoutePlanner(
-                    destinationName: dest != nil ? activeTargetName : nil,
-                    destinationCoord: dest
-                )
+                verticalControlButton(
+                    icon: "point.topleft.down.to.point.bottomright.curvepath",
+                    active: session.isRouteActive,
+                    label: session.isRouteActive ? "Open route planner" : "Choose road route"
+                ) {
+                    searchFocused = false
+                    if session.isRouteActive {
+                        openRoutePlanner(destinationName: nil, destinationCoord: nil)
+                    } else {
+                        let dest = explicitDestinationCoordinate
+                        enterRouteChooser(
+                            destinationName: dest != nil ? activeTargetName : nil,
+                            destinationCoord: dest
+                        )
+                    }
+                }
             }
 
-            if !session.isRouteActive {
+            if !session.isRouteActive && !isRouteChooserActive {
                 controlDivider
 
                 verticalControlButton(
@@ -936,7 +1249,7 @@ struct MapHomeView: View {
                 } else if session.isSpoofing {
                     Button {
                         let dest = explicitDestinationCoordinate
-                        openRoutePlanner(
+                        enterRouteChooser(
                             destinationName: dest != nil ? activeTargetName : nil,
                             destinationCoord: dest
                         )
@@ -985,7 +1298,7 @@ struct MapHomeView: View {
                     .disabled(session.connectionState == .connecting)
 
                     Button {
-                        openRoutePlanner(
+                        enterRouteChooser(
                             destinationName: targetCoord != nil ? activeTargetName : nil,
                             destinationCoord: targetCoord
                         )
@@ -1005,7 +1318,7 @@ struct MapHomeView: View {
             // Secondary Route button when both Move here + Stop occupy primary row
             if shouldShowMoveHere, let coord = targetCoord {
                 Button {
-                    openRoutePlanner(destinationName: activeTargetName, destinationCoord: coord)
+                    enterRouteChooser(destinationName: activeTargetName, destinationCoord: coord)
                 } label: {
                     Label("Route here from current spoof", systemImage: "arrow.triangle.turn.up.right.diamond")
                         .font(.caption.weight(.semibold))
@@ -1061,6 +1374,54 @@ struct MapHomeView: View {
                 .frame(width: isStopped ? 12 : 9, height: isStopped ? 12 : 9)
                 .overlay(Circle().stroke(Color.black.opacity(0.55), lineWidth: 1.5))
         }
+    }
+
+    private var routeStartMarker: some View {
+        ZStack {
+            Circle()
+                .fill(WGPSTheme.mint.opacity(0.28))
+                .frame(width: 24, height: 24)
+            Circle()
+                .fill(WGPSTheme.mint)
+                .frame(width: 12, height: 12)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
+        }
+    }
+
+    private func routeETAPill(for option: RouteOption, isSelected: Bool) -> some View {
+        let etaSec = RouteChooserEstimate.durationSeconds(
+            for: option,
+            mode: chooserMode,
+            speedOverrideMPS: chooserSpeedOverrideMPS
+        )
+        let labelText = SpeedUnits.formatETA(etaSec)
+
+        return Button {
+            suppressNextMapTap = true
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            selectedRouteOptionID = option.id
+            clearMapTapSuppressionSoon(0.08)
+        } label: {
+            Text(labelText)
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(isSelected ? WGPSTheme.mintInk : .primary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background {
+                    if isSelected {
+                        Capsule().fill(WGPSTheme.mint)
+                    } else {
+                        Capsule()
+                            .fill(WGPSTheme.surface)
+                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                    }
+                }
+                .shadow(color: .black.opacity(0.42), radius: 5, y: 2)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(option.title), \(labelText)\(isSelected ? ", selected" : ", tap to select")")
     }
 
     private var destinationMarker: some View {
@@ -1192,6 +1553,237 @@ struct MapHomeView: View {
         routeSheetContext = RouteSheetContext(start: startTuple, destination: destTuple)
     }
 
+    // MARK: - Live Google Maps-Style Route Chooser Actions
+
+    private func enterRouteChooser(destinationName: String?, destinationCoord: CLLocationCoordinate2D?) {
+        searchFocused = false
+        isAimMode = false
+        pinSelected = false
+        previewRoute = nil
+
+        chooserMode = session.travelMode
+        chooserSpeedOverrideMPS = session.speedOverrideMPS
+        chooserTrafficStopsEnabled = session.realism.trafficStopsEnabled
+        chooserUserEditedTrafficStops = false
+        chooserSavedBannerVisible = false
+        chooserErrorMessage = nil
+
+        let resolvedDest: (name: String, coordinate: CLLocationCoordinate2D)? = destinationCoord.map { coord in
+            let trimmed = destinationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let label = trimmed.isEmpty
+                ? CoordinateParser.formatDecimal(coord.geoCoordinate, precision: 5)
+                : trimmed
+            return (name: label, coordinate: coord)
+        }
+
+        if let anchor = session.effectiveAnchorCoordinate {
+            let startLabel = session.isSpoofing ? (spoofedPlaceName ?? "Current spoof") : "Current location"
+            chooserStart = (name: startLabel, coordinate: anchor)
+        } else if let dest = resolvedDest,
+                  mapCenterCoordinate.geoCoordinate.distance(to: dest.coordinate.geoCoordinate) < 5.0 {
+            // Avoid collapsing Start & Destination onto the exact same map center when no GPS anchor exists yet.
+            chooserStart = nil
+        } else {
+            chooserStart = (name: "Map center", coordinate: mapCenterCoordinate)
+        }
+
+        chooserDestination = resolvedDest
+        isRouteChooserActive = true
+
+        if chooserStart != nil && chooserDestination != nil {
+            recalculateChooserRoutes()
+        } else {
+            chooserBuildTask?.cancel()
+            chooserBuildTask = nil
+            chooserOptions = []
+            selectedRouteOptionID = nil
+            isLoadingChooserRoutes = false
+            chooserErrorMessage = nil
+        }
+    }
+
+    private func exitRouteChooser() {
+        chooserBuildTask?.cancel()
+        chooserBuildTask = nil
+        chooserBuildGeneration &+= 1
+        isRouteChooserActive = false
+        isLoadingChooserRoutes = false
+        chooserOptions = []
+        selectedRouteOptionID = nil
+        chooserErrorMessage = nil
+        chooserSearchTarget = nil
+    }
+
+    private func handleChooserModeChanged(_ newMode: TravelMode) {
+        chooserMode = newMode
+        chooserSpeedOverrideMPS = nil
+        if !chooserUserEditedTrafficStops {
+            chooserTrafficStopsEnabled = newMode.defaultTrafficStopsEnabled
+        }
+        recalculateChooserRoutes()
+    }
+
+    private func swapChooserEndpoints() {
+        let previousStart = chooserStart
+        chooserStart = chooserDestination
+        chooserDestination = previousStart
+        recalculateChooserRoutes()
+    }
+
+    private func pickChooserDestinationFromMap(_ coordinate: CLLocationCoordinate2D) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let fallbackLabel = CoordinateParser.formatDecimal(coordinate.geoCoordinate, precision: 5)
+        chooserDestination = (name: fallbackLabel, coordinate: coordinate)
+        selectedPin = coordinate
+        selectedPinName = fallbackLabel
+        recalculateChooserRoutes()
+
+        geocoder.lookup(coordinate: coordinate, delayMs: 0) { label in
+            guard let label, isRouteChooserActive,
+                  let currentDest = chooserDestination,
+                  currentDest.coordinate.geoCoordinate.distance(to: coordinate.geoCoordinate) < 15 else {
+                return
+            }
+            chooserDestination = (name: label, coordinate: currentDest.coordinate)
+            selectedPinName = label
+        }
+    }
+
+    private func recalculateChooserRoutes() {
+        chooserBuildTask?.cancel()
+        chooserBuildTask = nil
+        chooserBuildGeneration &+= 1
+        let generation = chooserBuildGeneration
+
+        guard let startCoord = chooserStart?.coordinate,
+              let destCoord = chooserDestination?.coordinate else {
+            isLoadingChooserRoutes = false
+            chooserOptions = []
+            selectedRouteOptionID = nil
+            chooserErrorMessage = nil
+            return
+        }
+
+        let requestedMode = chooserMode
+        chooserOptions = []
+        selectedRouteOptionID = nil
+        chooserErrorMessage = nil
+        isLoadingChooserRoutes = true
+
+        chooserBuildTask = Task {
+            do {
+                let options = try await RouteBuilder.buildRoadSnappedAlternatives(
+                    waypoints: [startCoord, destCoord],
+                    mode: requestedMode,
+                    maxAlternatives: 3
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard generation == chooserBuildGeneration, isRouteChooserActive else { return }
+                    chooserOptions = options
+                    selectedRouteOptionID = options.first?.id
+                    isLoadingChooserRoutes = false
+                    chooserErrorMessage = nil
+                    frameCameraForRouteOptions(options)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard generation == chooserBuildGeneration, isRouteChooserActive else { return }
+                    chooserOptions = []
+                    selectedRouteOptionID = nil
+                    isLoadingChooserRoutes = false
+                    chooserErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func openMultiStopPlannerFromChooser() {
+        chooserBuildTask?.cancel()
+        chooserBuildTask = nil
+        isLoadingChooserRoutes = false
+        routeSheetContext = RouteSheetContext(
+            start: chooserStart,
+            destination: chooserDestination
+        )
+    }
+
+    private func startNavigationFromChooser(_ option: RouteOption) {
+        guard option.route.coordinates.count >= 2 else { return }
+        guard pairing.hasPairingFile else {
+            session.lastErrorMessage = "Pair this iPhone or import an RPPairing file in Settings before starting a route."
+            return
+        }
+
+        let modeToStart = chooserMode
+        if session.travelMode != modeToStart {
+            session.switchTravelMode(modeToStart)
+        }
+        if chooserUserEditedTrafficStops || session.realism.trafficStopsEnabled != chooserTrafficStopsEnabled {
+            var updatedRealism = session.realism
+            updatedRealism.trafficStopsEnabled = chooserTrafficStopsEnabled
+            session.updateRealism(updatedRealism)
+        }
+        session.setSpeedOverride(mps: chooserSpeedOverrideMPS)
+
+        let rawDest = chooserDestination?.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDest = (rawDest?.isEmpty == false) ? rawDest : nil
+
+        exitRouteChooser()
+        session.startRoute(
+            option.route,
+            mode: modeToStart,
+            destinationName: resolvedDest,
+            pairingPath: pairing.pairingPath
+        )
+        engage3DNavigationCamera(for: option.route)
+    }
+
+    private func suggestedChooserRouteName() -> String {
+        let start = chooserStart?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let dest = chooserDestination?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !start.isEmpty && !dest.isEmpty {
+            return "\(start) → \(dest)"
+        }
+        if !dest.isEmpty {
+            return "Route to \(dest)"
+        }
+        return "WGPS \(chooserMode.displayName) Route"
+    }
+
+    private func commitChooserSaveRoute() {
+        guard let start = chooserStart, let dest = chooserDestination else { return }
+        let startLabel = start.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let destLabel = dest.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedWaypoints = [
+            SavedWaypoint(
+                name: startLabel.isEmpty ? CoordinateParser.formatDecimal(start.coordinate.geoCoordinate, precision: 4) : startLabel,
+                coordinate: start.coordinate
+            ),
+            SavedWaypoint(
+                name: destLabel.isEmpty ? CoordinateParser.formatDecimal(dest.coordinate.geoCoordinate, precision: 4) : destLabel,
+                coordinate: dest.coordinate
+            )
+        ]
+        let trimmedName = chooserSaveRouteName.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.saveRoute(
+            name: trimmedName.isEmpty ? suggestedChooserRouteName() : trimmedName,
+            waypoints: savedWaypoints,
+            mode: chooserMode
+        )
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        chooserSavedBannerVisible = true
+        chooserSavedFeedbackTask?.cancel()
+        chooserSavedFeedbackTask = Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            chooserSavedBannerVisible = false
+        }
+    }
+
     private func handleIncomingGPX(_ url: URL) {
         do {
             let track = try RouteBuilder.parseGPX(from: url)
@@ -1202,6 +1794,7 @@ struct MapHomeView: View {
             }
             let route = RouteBuilder.buildCustomRoute(coordinates: clCoords)
             let title = track.name ?? url.deletingPathExtension().lastPathComponent
+            exitRouteChooser()
             if let first = clCoords.first {
                 panCamera(to: first, spanMeters: 1600)
             }
@@ -1215,11 +1808,12 @@ struct MapHomeView: View {
     // MARK: - Camera Helpers
 
     private func centerOnActiveLocation() {
-        if session.isRouteActive, let sim = session.simulated {
+        if session.isRouteActive,
+           let activeCoord = session.routeSnapshot?.coordinate.clCoordinate ?? session.simulated {
             if isFollowing3D {
                 snapCameraTo3D()
             } else {
-                panCamera(to: sim, spanMeters: 750)
+                panCamera(to: activeCoord, spanMeters: 750)
             }
             return
         }
@@ -1252,8 +1846,63 @@ struct MapHomeView: View {
     }
 
     private func snapCameraTo3D() {
-        guard let sim = session.simulated else { return }
-        update3DCamera(coordinate: sim, heading: session.simulatedHeading)
+        if let snap = session.routeSnapshot {
+            update3DCamera(coordinate: snap.coordinate.clCoordinate, heading: snap.bearingDegrees)
+        } else if let sim = session.simulated {
+            update3DCamera(coordinate: sim, heading: session.simulatedHeading)
+        }
+    }
+
+    private func engage3DNavigationCamera(for route: SimulatedRoute) {
+        isFollowing3D = true
+        if let snap = session.routeSnapshot {
+            update3DCamera(coordinate: snap.coordinate.clCoordinate, heading: snap.bearingDegrees)
+        } else if let first = route.coordinates.first?.clCoordinate {
+            let heading: Double = {
+                if route.coordinates.count >= 2 {
+                    return route.coordinates[0].bearing(to: route.coordinates[1])
+                }
+                return session.simulatedHeading
+            }()
+            update3DCamera(coordinate: first, heading: heading)
+        }
+    }
+
+    private func frameCameraForRouteOptions(_ options: [RouteOption]) {
+        var minX = Double.greatestFiniteMagnitude
+        var minY = Double.greatestFiniteMagnitude
+        var maxX = -Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+        var hasPoint = false
+
+        for option in options {
+            for coord in option.route.coordinates {
+                let point = MKMapPoint(coord.clCoordinate)
+                minX = min(minX, point.x)
+                minY = min(minY, point.y)
+                maxX = max(maxX, point.x)
+                maxY = max(maxY, point.y)
+                hasPoint = true
+            }
+        }
+        guard hasPoint else { return }
+
+        let rawWidth = max(maxX - minX, 2500.0)
+        let rawHeight = max(maxY - minY, 2500.0)
+        let paddedWidth = rawWidth * 1.45
+        let paddedHeight = rawHeight * 1.75
+        let centerX = (minX + maxX) * 0.5
+        // Offset camera center slightly south so routes sit centered in the visible window above the bottom chooser sheet.
+        let centerY = (minY + maxY) * 0.5 + paddedHeight * 0.08
+        let rect = MKMapRect(
+            x: centerX - paddedWidth * 0.5,
+            y: centerY - paddedHeight * 0.5,
+            width: paddedWidth,
+            height: paddedHeight
+        )
+        withAnimation(.easeInOut(duration: 0.45)) {
+            position = .rect(rect)
+        }
     }
 
     private func update3DCamera(coordinate: CLLocationCoordinate2D, heading: Double) {
@@ -1273,11 +1922,6 @@ struct MapHomeView: View {
                 pitch: 52
             ))
         }
-    }
-
-    private func focusCameraOnRouteStart(_ route: SimulatedRoute) {
-        guard let first = route.coordinates.first?.clCoordinate else { return }
-        panCamera(to: first, spanMeters: 900)
     }
 
     private func traveledCoordinates(for route: SimulatedRoute, snapshot: RouteSnapshot) -> [CLLocationCoordinate2D] {

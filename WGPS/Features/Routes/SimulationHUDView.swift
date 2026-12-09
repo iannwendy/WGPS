@@ -19,10 +19,27 @@ struct SimulationHUDView: View {
             let useImperial = session.realism.useImperialUnits
 
             VStack(spacing: 12) {
+                // MARK: Optional Subtle Destination Header
+                if let destination = resolvedDestinationName {
+                    HStack(spacing: 6) {
+                        Image(systemName: "flag.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(WGPSTheme.rose)
+                        Text(destination)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text("\(Int((snapshot.progress * 100).rounded()))%")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(WGPSTheme.statusMuted)
+                    }
+                }
+
                 // MARK: Phase Status Row
                 phaseRow(snapshot: snapshot)
 
-                // MARK: 3-Column Monospaced Telemetry
+                // MARK: 4-Column Monospaced Telemetry (Speed, Remaining, ETA, Arrival Clock)
                 HStack(spacing: 0) {
                     telemetryCell(
                         value: SpeedUnits.formatSpeedNumber(snapshot.speedMPS, imperial: useImperial),
@@ -44,8 +61,17 @@ struct SimulationHUDView: View {
 
                     telemetryCell(
                         value: SpeedUnits.formatETA(snapshot.etaSeconds),
-                        label: "\(Int((snapshot.progress * 100).rounded()))%",
+                        label: "ETA",
                         valueColor: .primary,
+                        large: false
+                    )
+
+                    dividerBar
+
+                    telemetryCell(
+                        value: arrivalClockText(for: snapshot),
+                        label: snapshot.phase == .arrived ? "Done" : "Arrival",
+                        valueColor: snapshot.phase == .arrived ? WGPSTheme.mint : .primary,
                         large: false
                     )
                 }
@@ -97,7 +123,14 @@ struct SimulationHUDView: View {
                         Button {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             if let route = session.activeRoute {
-                                session.startRoute(route, mode: session.travelMode, pairingPath: pairing.pairingPath)
+                                session.startRoute(
+                                    route,
+                                    mode: session.travelMode,
+                                    destinationName: session.routeDestinationName,
+                                    pairingPath: pairing.pairingPath
+                                )
+                                isFollowing3D = true
+                                onToggleFollow3D?()
                             }
                         } label: {
                             Label("Replay", systemImage: "arrow.counterclockwise")
@@ -231,9 +264,32 @@ struct SimulationHUDView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(WGPSTheme.mint.opacity(0.14), in: Capsule())
+            } else if resolvedDestinationName == nil {
+                Text("\(Int((snapshot.progress * 100).rounded()))%")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(WGPSTheme.statusMuted)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: snapshot.phase)
+    }
+
+    private var resolvedDestinationName: String? {
+        guard let raw = session.routeDestinationName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private func arrivalClockText(for snapshot: RouteSnapshot) -> String {
+        if snapshot.phase == .arrived {
+            return Date().formatted(date: .omitted, time: .shortened)
+        }
+        guard snapshot.etaSeconds.isFinite, snapshot.etaSeconds >= 0 else {
+            return "--"
+        }
+        return Date().addingTimeInterval(snapshot.etaSeconds)
+            .formatted(date: .omitted, time: .shortened)
     }
 
     private func phaseStyle(_ phase: SimulationPhase) -> (color: Color, label: String) {
