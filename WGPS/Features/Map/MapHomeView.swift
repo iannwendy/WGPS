@@ -97,6 +97,10 @@ struct MapHomeView: View {
         return selectedPin ?? session.simulated
     }
 
+    private var explicitDestinationCoordinate: CLLocationCoordinate2D? {
+        isAimMode ? (aimCoordinate ?? mapCenterCoordinate) : selectedPin
+    }
+
     private var activeTargetName: String {
         if isAimMode {
             return aimPlaceName ?? "Aimed location"
@@ -258,6 +262,8 @@ struct MapHomeView: View {
             // MARK: - Center-Pin Aim Mode Reticle
             if isAimMode && !session.isRouteActive {
                 AimReticleOverlay(coordinate: aimCoordinate ?? mapCenterCoordinate)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
@@ -772,9 +778,10 @@ struct MapHomeView: View {
                 label: "Open route planner"
             ) {
                 searchFocused = false
+                let dest = explicitDestinationCoordinate
                 openRoutePlanner(
-                    destinationName: selectedPin != nil ? activeTargetName : nil,
-                    destinationCoord: selectedPin
+                    destinationName: dest != nil ? activeTargetName : nil,
+                    destinationCoord: dest
                 )
             }
 
@@ -928,9 +935,10 @@ struct MapHomeView: View {
                     .buttonStyle(.plain)
                 } else if session.isSpoofing {
                     Button {
+                        let dest = explicitDestinationCoordinate
                         openRoutePlanner(
-                            destinationName: selectedPin != nil ? activeTargetName : nil,
-                            destinationCoord: selectedPin
+                            destinationName: dest != nil ? activeTargetName : nil,
+                            destinationCoord: dest
                         )
                     } label: {
                         Label("Route here", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
@@ -1286,22 +1294,29 @@ struct MapHomeView: View {
         let text = CoordinateParser.formatDecimal(coordinate.geoCoordinate, precision: 5)
         UIPasteboard.general.string = text
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        clipboardCoordinate = coordinate.geoCoordinate
+        clipboardCoordinate = nil
         lastClipboardChangeCount = UIPasteboard.general.changeCount
-        hasClipboardText = true
+        hasClipboardText = false
         showToast("Copied")
     }
 
     private func refreshClipboardPresence(readValue: Bool) {
         let board = UIPasteboard.general
-        hasClipboardText = board.hasStrings || board.hasURLs
-        guard readValue, hasClipboardText else {
-            if !hasClipboardText {
-                clipboardCoordinate = nil
+        let hasText = board.hasStrings || board.hasURLs
+        if !hasText {
+            hasClipboardText = false
+            clipboardCoordinate = nil
+            return
+        }
+        // Keep self-copied coordinates suppressed until external clipboard content changes.
+        if board.changeCount == lastClipboardChangeCount {
+            if clipboardCoordinate == nil {
+                hasClipboardText = false
             }
             return
         }
-        guard board.changeCount != lastClipboardChangeCount else { return }
+        hasClipboardText = true
+        guard readValue else { return }
         lastClipboardChangeCount = board.changeCount
         let candidate = board.string ?? board.url?.absoluteString ?? ""
         clipboardCoordinate = CoordinateParser.parse(candidate)
@@ -1312,7 +1327,8 @@ struct MapHomeView: View {
         lastClipboardChangeCount = board.changeCount
         let candidate = board.string ?? board.url?.absoluteString ?? ""
         if let parsed = CoordinateParser.parse(candidate) {
-            clipboardCoordinate = parsed
+            clipboardCoordinate = nil
+            hasClipboardText = false
             jumpToCoordinate(parsed)
         } else {
             clipboardCoordinate = nil
@@ -1407,45 +1423,44 @@ private struct AimReticleOverlay: View {
     let coordinate: CLLocationCoordinate2D
 
     var body: some View {
-        VStack(spacing: 6) {
+        ZStack {
+            Circle()
+                .stroke(WGPSTheme.mint.opacity(0.75), lineWidth: 2)
+                .frame(width: 34, height: 34)
+
+            // Crosshair ticks
+            Rectangle()
+                .fill(WGPSTheme.mint.opacity(0.8))
+                .frame(width: 1.5, height: 10)
+                .offset(y: -21)
+            Rectangle()
+                .fill(WGPSTheme.mint.opacity(0.8))
+                .frame(width: 1.5, height: 10)
+                .offset(y: 21)
+            Rectangle()
+                .fill(WGPSTheme.mint.opacity(0.8))
+                .frame(width: 10, height: 1.5)
+                .offset(x: -21)
+            Rectangle()
+                .fill(WGPSTheme.mint.opacity(0.8))
+                .frame(width: 10, height: 1.5)
+                .offset(x: 21)
+
+            Circle()
+                .fill(WGPSTheme.mint)
+                .frame(width: 6, height: 6)
+                .shadow(color: WGPSTheme.mint.opacity(0.8), radius: 4)
+        }
+        .overlay(alignment: .top) {
             Text(CoordinateParser.formatDecimal(coordinate.geoCoordinate, precision: 5))
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .foregroundStyle(WGPSTheme.mint)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .wgpsGlass(.regular, in: Capsule())
-
-            ZStack {
-                Circle()
-                    .stroke(WGPSTheme.mint.opacity(0.75), lineWidth: 2)
-                    .frame(width: 34, height: 34)
-
-                // Crosshair ticks
-                Rectangle()
-                    .fill(WGPSTheme.mint.opacity(0.8))
-                    .frame(width: 1.5, height: 10)
-                    .offset(y: -21)
-                Rectangle()
-                    .fill(WGPSTheme.mint.opacity(0.8))
-                    .frame(width: 1.5, height: 10)
-                    .offset(y: 21)
-                Rectangle()
-                    .fill(WGPSTheme.mint.opacity(0.8))
-                    .frame(width: 10, height: 1.5)
-                    .offset(x: -21)
-                Rectangle()
-                    .fill(WGPSTheme.mint.opacity(0.8))
-                    .frame(width: 10, height: 1.5)
-                    .offset(x: 21)
-
-                Circle()
-                    .fill(WGPSTheme.mint)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: WGPSTheme.mint.opacity(0.8), radius: 4)
-            }
+                .fixedSize()
+                .offset(y: -40)
         }
-        // Offset slightly upward so the center dot lands precisely at screen geometric center.
-        .offset(y: -15)
     }
 }
 

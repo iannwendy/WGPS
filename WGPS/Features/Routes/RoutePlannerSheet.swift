@@ -186,8 +186,13 @@ struct RoutePlannerSheet: View {
                 allowedContentTypes: Self.gpxContentTypes,
                 allowsMultipleSelection: false
             ) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    importGPX(from: url)
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        importGPX(from: url)
+                    }
+                case .failure(let error):
+                    buildError = error.localizedDescription
                 }
             }
             .alert("Save Route", isPresented: $showSaveAlert) {
@@ -883,8 +888,14 @@ struct RoutePlannerSheet: View {
         let fileName = (safeFile.isEmpty ? "WGPS-Route" : safeFile) + ".gpx"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
         if let data = gpxString.data(using: .utf8) {
-            try? data.write(to: url, options: .atomic)
-            exportedGPXURL = url
+            do {
+                try data.write(to: url, options: .atomic)
+                exportedGPXURL = url
+            } catch {
+                exportedGPXURL = nil
+            }
+        } else {
+            exportedGPXURL = nil
         }
     }
 
@@ -935,12 +946,12 @@ struct RoutePlannerSheet: View {
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        session.updateRealism(localRealism)
-        session.setSpeedOverride(mps: nil)
-        session.startRoute(route, mode: selectedMode, pairingPath: pairing.pairingPath)
-        if let override = localSpeedOverrideMPS {
-            session.setSpeedOverride(mps: override)
+        if session.travelMode != selectedMode {
+            session.switchTravelMode(selectedMode)
         }
+        session.updateRealism(localRealism)
+        session.setSpeedOverride(mps: localSpeedOverrideMPS)
+        session.startRoute(route, mode: selectedMode, pairingPath: pairing.pairingPath)
         previewRoute = nil
         onRouteStarted(route)
         dismiss()

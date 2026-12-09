@@ -20,17 +20,14 @@ enum WGPSAppearanceMode: String, CaseIterable, Identifiable {
         }
     }
 
-    var resolvedColorScheme: ColorScheme {
+    var preferredColorScheme: ColorScheme? {
         switch self {
         case .dark:
             return .dark
         case .light:
             return .light
         case .auto:
-            let style = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first?.screen.traitCollection.userInterfaceStyle ?? .dark
-            return style == .light ? .light : .dark
+            return nil
         }
     }
 }

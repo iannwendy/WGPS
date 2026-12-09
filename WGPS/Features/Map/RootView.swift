@@ -7,14 +7,13 @@ struct RootView: View {
 
     @AppStorage(WGPSAppearanceMode.defaultsKey) private var appearanceRaw = WGPSAppearanceMode.dark.rawValue
 
-    private var resolvedScheme: ColorScheme {
-        (WGPSAppearanceMode(rawValue: appearanceRaw) ?? .dark).resolvedColorScheme
+    private var appearanceMode: WGPSAppearanceMode {
+        WGPSAppearanceMode(rawValue: appearanceRaw) ?? .dark
     }
 
     var body: some View {
         MapHomeView()
-            .environment(\.colorScheme, resolvedScheme)
-            .preferredColorScheme(resolvedScheme)
+            .preferredColorScheme(appearanceMode.preferredColorScheme)
             .tint(WGPSTheme.mint)
             .alert("WGPS", isPresented: Binding(
                 get: { session.lastErrorMessage != nil },

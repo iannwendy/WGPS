@@ -51,6 +51,11 @@ struct PairOnDeviceView: View {
                 _ = host.pin
             }
         }
+        .onDisappear {
+            if host.isBusy {
+                host.resetToIdle()
+            }
+        }
     }
 
     private var scrollContent: some View {
