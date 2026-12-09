@@ -55,45 +55,52 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
             let normalized = TextMatcher.normalizeNFC(trimmed)
             let folded = TextMatcher.foldVietnameseASCII(normalized)
 
-            // 1. Arrival (checked first so "The destination is on your right" / "Điểm đến ở bên phải của bạn"
-            //    always classify as .arrive instead of .right).
+            // 1. Arrival (checked first on full instruction so "The destination is on your right" /
+            //    "You have arrived on the right" / "Điểm đến ở bên phải của bạn" always classify as .arrive).
             if TextMatcher.matches(normalized, pattern: arrivalPattern)
                 || TextMatcher.matches(folded, pattern: arrivalASCIIPattern)
             {
                 return .arrive
             }
 
+            // Evaluate directional/maneuver keywords (steps 2–8) on the maneuver action clause
+            // (excluding the target street name after "onto "/"toward "/"on "/"vào "/"trên ")
+            // so street names like "Rotary Dr", "Merge Way", "Bear Right Rd", or "Right Ave"
+            // never override the actual maneuver.
+            let actionClause = TextMatcher.maneuverActionClause(from: normalized)
+            let foldedActionClause = TextMatcher.foldVietnameseASCII(actionClause)
+
             // 2. U-turn
-            if TextMatcher.matches(normalized, pattern: uTurnPattern)
-                || TextMatcher.matches(folded, pattern: uTurnASCIIPattern)
+            if TextMatcher.matches(actionClause, pattern: uTurnPattern)
+                || TextMatcher.matches(foldedActionClause, pattern: uTurnASCIIPattern)
             {
                 return .uTurn
             }
 
             // 3. Roundabout
-            if TextMatcher.matches(normalized, pattern: roundaboutPattern)
-                || TextMatcher.matches(folded, pattern: roundaboutASCIIPattern)
+            if TextMatcher.matches(actionClause, pattern: roundaboutPattern)
+                || TextMatcher.matches(foldedActionClause, pattern: roundaboutASCIIPattern)
             {
                 return .roundabout
             }
 
             // 4. Merge
-            if TextMatcher.matches(normalized, pattern: mergePattern)
-                || TextMatcher.matches(folded, pattern: mergeASCIIPattern)
+            if TextMatcher.matches(actionClause, pattern: mergePattern)
+                || TextMatcher.matches(foldedActionClause, pattern: mergeASCIIPattern)
             {
                 return .merge
             }
 
             // 5. Sharp left / sharp right
             let sharpLeftHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: sharpLeftPattern,
                 asciiPattern: sharpLeftASCIIPattern
             )
             let sharpRightHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: sharpRightPattern,
                 asciiPattern: sharpRightASCIIPattern
             )
@@ -103,14 +110,14 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
 
             // 6. Slight / keep / bear left / right
             let slightLeftHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: slightLeftPattern,
                 asciiPattern: slightLeftASCIIPattern
             )
             let slightRightHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: slightRightPattern,
                 asciiPattern: slightRightASCIIPattern
             )
@@ -118,17 +125,16 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
                 return winner == .left ? .slightLeft : .slightRight
             }
 
-            // 7. Explicit left / right verb phrases (checked before bare "left"/"right" so
-            //    "Turn right onto Left St" never confuses the street name with the turn).
+            // 7. Explicit left / right verb phrases
             let explicitLeftHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: explicitLeftPattern,
                 asciiPattern: explicitLeftASCIIPattern
             )
             let explicitRightHit = firstMatchOffset(
-                normalized: normalized,
-                folded: folded,
+                normalized: actionClause,
+                folded: foldedActionClause,
                 pattern: explicitRightPattern,
                 asciiPattern: explicitRightASCIIPattern
             )
@@ -136,9 +142,7 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
                 return winner == .left ? .left : .right
             }
 
-            // 8. Bare word-bounded English "left"/"right" evaluated on the maneuver action clause
-            //    (excluding the target street name after "onto "/"toward "/"vào "/"trên ").
-            let actionClause = TextMatcher.maneuverActionClause(from: normalized)
+            // 8. Bare word-bounded English "left"/"right" on the maneuver action clause
             let bareLeftHit = TextMatcher.firstMatchOffset(in: actionClause, pattern: bareLeftPattern)
             let bareRightHit = TextMatcher.firstMatchOffset(in: actionClause, pattern: bareRightPattern)
             if let winner = earlierSide(leftOffset: bareLeftHit, rightOffset: bareRightHit) {
@@ -250,7 +254,7 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
     }
 
     private static let arrivalPattern =
-        #"(?<![\p{L}\p{N}])(?:arrive|arrives|arriving|arrival|destination|điểm\s+đến|đến\s+nơi|tới\s+nơi)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:arrive|arrived|arrives|arriving|arrival|destination|điểm\s+đến|đến\s+nơi|tới\s+nơi)(?![\p{L}\p{N}])"#
     private static let arrivalASCIIPattern =
         #"(?<![\p{L}\p{N}])(?:diem\s+den|den\s+noi|toi\s+noi)(?![\p{L}\p{N}])"#
 
@@ -280,24 +284,24 @@ public enum ManeuverKind: String, Codable, Sendable, Equatable, CaseIterable {
         #"(?<![\p{L}\p{N}])(?:re\s+ngoat\s+sang\s+phai|re\s+gat\s+sang\s+phai)(?![\p{L}\p{N}])"#
 
     private static let slightLeftPattern =
-        #"(?<![\p{L}\p{N}])(?:slight\s+left|keep\s+left|bear\s+left|chếch\s+sang\s+trái|đi\s+về\s+phía\s+bên\s+trái|giữ\s+làn\s+trái)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:slight\s+left|keep\s+left|bear\s+left|chếch\s+sang\s+trái|rẽ\s+nhẹ\s+sang\s+trái|đi\s+về\s+phía\s+bên\s+trái|giữ\s+làn\s+trái|giữ\s+bên\s+trái)(?![\p{L}\p{N}])"#
     private static let slightLeftASCIIPattern =
-        #"(?<![\p{L}\p{N}])(?:chech\s+sang\s+trai|di\s+ve\s+phia\s+ben\s+trai|giu\s+lan\s+trai)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:chech\s+sang\s+trai|re\s+nhe\s+sang\s+trai|di\s+ve\s+phia\s+ben\s+trai|giu\s+lan\s+trai|giu\s+ben\s+trai)(?![\p{L}\p{N}])"#
 
     private static let slightRightPattern =
-        #"(?<![\p{L}\p{N}])(?:slight\s+right|keep\s+right|bear\s+right|chếch\s+sang\s+phải|đi\s+về\s+phía\s+bên\s+phải|giữ\s+làn\s+phải)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:slight\s+right|keep\s+right|bear\s+right|chếch\s+sang\s+phải|rẽ\s+nhẹ\s+sang\s+phải|đi\s+về\s+phía\s+bên\s+phải|giữ\s+làn\s+phải|giữ\s+bên\s+phải)(?![\p{L}\p{N}])"#
     private static let slightRightASCIIPattern =
-        #"(?<![\p{L}\p{N}])(?:chech\s+sang\s+phai|di\s+ve\s+phia\s+ben\s+phai|giu\s+lan\s+phai)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:chech\s+sang\s+phai|re\s+nhe\s+sang\s+phai|di\s+ve\s+phia\s+ben\s+phai|giu\s+lan\s+phai|giu\s+ben\s+phai)(?![\p{L}\p{N}])"#
 
     private static let explicitLeftPattern =
-        #"(?<![\p{L}\p{N}])(?:turn\s+left|rẽ\s+trái|quẹo\s+trái)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:turn\s+left|rẽ\s+trái|rẽ\s+sang\s+trái|quẹo\s+trái)(?![\p{L}\p{N}])"#
     private static let explicitLeftASCIIPattern =
-        #"(?<![\p{L}\p{N}])(?:re\s+trai|queo\s+trai)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:re\s+trai|re\s+sang\s+trai|queo\s+trai)(?![\p{L}\p{N}])"#
 
     private static let explicitRightPattern =
-        #"(?<![\p{L}\p{N}])(?:turn\s+right|rẽ\s+phải|quẹo\s+phải)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:turn\s+right|rẽ\s+phải|rẽ\s+sang\s+phải|quẹo\s+phải)(?![\p{L}\p{N}])"#
     private static let explicitRightASCIIPattern =
-        #"(?<![\p{L}\p{N}])(?:re\s+phai|queo\s+phai)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:re\s+phai|re\s+sang\s+phai|queo\s+phai)(?![\p{L}\p{N}])"#
 
     private static let bareLeftPattern =
         #"(?<![\p{L}\p{N}])left(?![\p{L}\p{N}])"#
@@ -495,7 +499,10 @@ public enum NavigationStepBuilder {
 
         if let upcomingIndex = steps.firstIndex(where: { $0.startDistance > safeTraveled + 3.0 }) {
             let current = steps[upcomingIndex]
-            let distanceToManeuver = max(0.0, current.startDistance - safeTraveled)
+            let targetDistance = (upcomingIndex == lastIndex && current.maneuver == .arrive)
+                ? max(current.startDistance, safeTotal)
+                : current.startDistance
+            let distanceToManeuver = max(0.0, targetDistance - safeTraveled)
             let next: NavigationStep? = (upcomingIndex + 1 < steps.count) ? steps[upcomingIndex + 1] : nil
             let remaining = max(0, steps.count - 1 - upcomingIndex)
             return ActiveNavigationProgress(
@@ -565,16 +572,22 @@ public enum NavigationStepBuilder {
 
             if trimmed.isEmpty {
                 if isFirst && !isLast {
-                    rawSteps.append(
-                        RawStep(
-                            startDistance: clampedDistance,
-                            instruction: ManeuverKind.depart.defaultInstruction,
-                            streetName: nil,
-                            maneuver: .depart,
-                            coordinate: coord
+                    let hasSubsequentStartHint = sortedHints.dropFirst().contains {
+                        !$0.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && $0.distanceFromStart <= 1.0
+                    }
+                    if !hasSubsequentStartHint {
+                        rawSteps.append(
+                            RawStep(
+                                startDistance: clampedDistance,
+                                instruction: ManeuverKind.depart.defaultInstruction,
+                                streetName: nil,
+                                maneuver: .depart,
+                                coordinate: coord
+                            )
                         )
-                    )
-                } else if isLast && !isFirst && (totalDistance - clampedDistance) <= 20.0 {
+                    }
+                } else if isLast && !isFirst && rawSteps.last?.maneuver != .arrive && (totalDistance - clampedDistance) <= 20.0 {
                     rawSteps.append(
                         RawStep(
                             startDistance: totalDistance,
@@ -611,13 +624,22 @@ public enum NavigationStepBuilder {
 
         guard !rawSteps.isEmpty else { return [] }
 
-        // Ensure a single final .arrive step at totalDistance without duplicating an existing arrival step.
-        if rawSteps.last?.maneuver != .arrive {
-            let endCoord = coordinates.last ?? PolylineMath.interpolate(
-                along: coordinates,
-                cumulativeDistances: cumulativeDistances,
-                atDistance: totalDistance
-            ).coordinate
+        // Ensure a single final .arrive step anchored at totalDistance (so countdown never jumps upward
+        // when a MapKit arrival hint's cumulative offset trails the resampled polyline length).
+        let endCoord = coordinates.last ?? PolylineMath.interpolate(
+            along: coordinates,
+            cumulativeDistances: cumulativeDistances,
+            atDistance: totalDistance
+        ).coordinate
+        if let lastStep = rawSteps.last, lastStep.maneuver == .arrive {
+            rawSteps[rawSteps.count - 1] = RawStep(
+                startDistance: totalDistance,
+                instruction: lastStep.instruction,
+                streetName: lastStep.streetName,
+                maneuver: .arrive,
+                coordinate: endCoord
+            )
+        } else {
             rawSteps.append(
                 RawStep(
                     startDistance: totalDistance,
@@ -798,10 +820,12 @@ enum TextMatcher {
     }
 
     /// Returns the maneuver clause preceding target road prepositions (`"onto "`, `"toward "`, `"on "`
-    /// except `"on the/your left/right"`, `"vào "`, `"trên "`) so street names like `"Left Bank Rd"` or
-    /// `"Right Ave"` do not trigger bare direction keywords.
+    /// except `"on the/your left/right"`, `"vào "` except `"vào vòng xoay/vòng xuyến/bùng binh"`, `"trên "`)
+    /// so street names like `"Rotary Dr"`, `"Merge Way"`, `"Bear Right Rd"`, `"Left Bank Rd"`, or
+    /// `"Right Ave"` do not trigger maneuver or junction keywords.
     static func maneuverActionClause(from normalizedText: String) -> String {
-        let prepositionPattern = #"(?<![\p{L}\p{N}])(?:onto|toward|vào|trên|on(?!\s+(?:the|your)\s+(?:left|right)(?![\p{L}\p{N}])))\s+"#
+        let prepositionPattern =
+            #"(?<![\p{L}\p{N}])(?:onto|toward|vào(?!\s+(?:vòng\s+xoay|vòng\s+xuyến|bùng\s+binh)(?![\p{L}\p{N}]))|vao(?!\s+(?:vong\s+xoay|vong\s+xuyen|bung\s+binh)(?![\p{L}\p{N}]))|trên|tren|on(?!\s+(?:the|your)\s+(?:left|right)(?![\p{L}\p{N}])))\s+"#
         if let range = normalizedText.range(of: prepositionPattern, options: [.regularExpression, .caseInsensitive]) {
             let prefix = String(normalizedText[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !prefix.isEmpty {

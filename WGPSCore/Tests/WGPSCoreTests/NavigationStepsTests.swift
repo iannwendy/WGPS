@@ -445,4 +445,138 @@ struct NavigationStepsTests {
         #expect(legacyDecoded.name == "")
         #expect(legacyDecoded.navigationSteps.isEmpty)
     }
+
+    // MARK: - Critic #51 Regressions
+
+    @Test("Regression #51.1: Arrival countdown stays strictly monotonic even when arrival hint trails totalDistance")
+    func arrivalCountdownMonotonicNearDestination() throws {
+        let p0 = Self.hcmcOrigin
+        let p1 = p0.destination(distanceMeters: 600.0, bearingDegrees: 0.0)
+        let p2 = p1.destination(distanceMeters: 600.0, bearingDegrees: 90.0)
+
+        // MapKit arrival step starting early at 1150m on a 1200m route
+        let earlyArrivalCoord = p1.destination(distanceMeters: 550.0, bearingDegrees: 90.0)
+        let hints = [
+            RouteStepHint(distanceFromStart: 0.0, instructions: "Head north on Lê Lợi", coordinate: p0),
+            RouteStepHint(distanceFromStart: 600.0, instructions: "Turn right onto Lê Duẩn", coordinate: p1),
+            RouteStepHint(distanceFromStart: 1150.0, instructions: "The destination is on your right", coordinate: earlyArrivalCoord),
+        ]
+        let route = SimulatedRoute.build(rawCoordinates: [p0, p1, p2], stepHints: hints)
+
+        let lastStep = try #require(route.navigationSteps.last)
+        #expect(lastStep.maneuver == .arrive)
+        #expect(abs(lastStep.startDistance - route.totalDistance) < 1e-6)
+        #expect(lastStep.stepDistance == 0.0)
+        #expect(lastStep.coordinate == route.coordinates.last)
+
+        var previousBuiltDistance = Double.infinity
+        for d in stride(from: 1000.0, through: route.totalDistance, by: 1.0) {
+            let progress = try #require(
+                NavigationStepBuilder.progress(
+                    for: route.navigationSteps,
+                    atDistance: d,
+                    totalDistance: route.totalDistance
+                )
+            )
+            #expect(progress.distanceToManeuver <= previousBuiltDistance + 1e-9)
+            previousBuiltDistance = progress.distanceToManeuver
+        }
+
+        // Manually constructed steps with trailing arrival startDistance (1150m on 1200m route)
+        let manualSteps = [
+            NavigationStep(id: 0, startDistance: 0.0, stepDistance: 600.0, instruction: "Depart", maneuver: .depart, coordinate: p0),
+            NavigationStep(id: 1, startDistance: 600.0, stepDistance: 550.0, instruction: "Turn right onto Lê Duẩn", maneuver: .right, coordinate: p1),
+            NavigationStep(id: 2, startDistance: 1150.0, stepDistance: 50.0, instruction: "Điểm đến ở bên phải của bạn", maneuver: .arrive, coordinate: earlyArrivalCoord),
+        ]
+        let at1146 = try #require(NavigationStepBuilder.progress(for: manualSteps, atDistance: 1146.0, totalDistance: 1200.0))
+        let at1148 = try #require(NavigationStepBuilder.progress(for: manualSteps, atDistance: 1148.0, totalDistance: 1200.0))
+        #expect(abs(at1146.distanceToManeuver - 54.0) < 1e-6)
+        #expect(abs(at1148.distanceToManeuver - 52.0) < 1e-6)
+
+        var previousManualDistance = Double.infinity
+        for d in stride(from: 1100.0, through: 1200.0, by: 1.0) {
+            let progress = try #require(
+                NavigationStepBuilder.progress(for: manualSteps, atDistance: d, totalDistance: 1200.0)
+            )
+            #expect(progress.distanceToManeuver <= previousManualDistance + 1e-9)
+            previousManualDistance = progress.distanceToManeuver
+        }
+    }
+
+    @Test("Regression #51.2 & #51.3: 'arrived', street-name false positives, and Vietnamese 'Rẽ sang'/'Giữ bên' phrasings")
+    func criticStreetNameAndPhrasingRegressions() {
+        // #51.2: "arrived"
+        #expect(ManeuverKind.infer(from: "You have arrived on the right") == .arrive)
+        #expect(ManeuverKind.infer(from: "You have arrived at your stop") == .arrive)
+
+        // #51.3: Street names must NOT override maneuver classification
+        #expect(ManeuverKind.infer(from: "Continue on Rotary Ave") == .straight)
+        #expect(ManeuverKind.infer(from: "Turn left onto Rotary Dr") == .left)
+        #expect(ManeuverKind.infer(from: "Turn right onto Merge Way") == .right)
+        #expect(ManeuverKind.infer(from: "Turn left onto Bear Right Rd") == .left)
+        #expect(ManeuverKind.infer(from: "Continue on Cross St") == .straight)
+        #expect(ManeuverKind.infer(from: "Continue on Rotary Dr") == .straight)
+
+        // #51.3: Vietnamese MapKit phrasings ("Rẽ sang trái/phải", "Giữ bên trái/phải", "Đi vào vòng xoay")
+        #expect(ManeuverKind.infer(from: "Rẽ sang trái vào Nguyễn Huệ") == .left)
+        #expect(ManeuverKind.infer(from: "Rẽ sang phải vào Lê Lợi") == .right)
+        #expect(ManeuverKind.infer(from: "Re sang trai vao Nguyen Hue") == .left)
+        #expect(ManeuverKind.infer(from: "Giữ bên trái để tiếp tục trên QL1A") == .slightLeft)
+        #expect(ManeuverKind.infer(from: "Giữ bên phải để đi tiếp") == .slightRight)
+        #expect(ManeuverKind.infer(from: "Giu ben trai de tiep tuc tren QL1A") == .slightLeft)
+        #expect(ManeuverKind.infer(from: "Đi vào vòng xoay") == .roundabout)
+        #expect(ManeuverKind.infer(from: "Đi vào bùng binh") == .roundabout)
+
+        // RouteJunctionDetector: non-junction street names & "arrived" must produce 0 junctions
+        let end = Self.hcmcOrigin.destination(distanceMeters: 1200.0, bearingDegrees: 0.0)
+        let falsePositiveHints = [
+            RouteStepHint(distanceFromStart: 150.0, instructions: "You have arrived on the right", coordinate: Self.hcmcOrigin.destination(distanceMeters: 150.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 300.0, instructions: "Continue on Right Ave", coordinate: Self.hcmcOrigin.destination(distanceMeters: 300.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 450.0, instructions: "Head north on Left Bank Rd", coordinate: Self.hcmcOrigin.destination(distanceMeters: 450.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 600.0, instructions: "Continue on Cross St", coordinate: Self.hcmcOrigin.destination(distanceMeters: 600.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 750.0, instructions: "Continue on Rotary Dr", coordinate: Self.hcmcOrigin.destination(distanceMeters: 750.0, bearingDegrees: 0.0)),
+        ]
+        let cleanRoute = SimulatedRoute.build(rawCoordinates: [Self.hcmcOrigin, end], stepHints: falsePositiveHints)
+        #expect(cleanRoute.events.isEmpty)
+
+        // RouteJunctionDetector: Vietnamese "Rẽ sang" and "Giữ bên" hints MUST produce junctions
+        let vietnameseActionHints = [
+            RouteStepHint(distanceFromStart: 200.0, instructions: "Rẽ sang trái vào Nguyễn Huệ", coordinate: Self.hcmcOrigin.destination(distanceMeters: 200.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 450.0, instructions: "Rẽ sang phải vào Lê Lợi", coordinate: Self.hcmcOrigin.destination(distanceMeters: 450.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 700.0, instructions: "Giữ bên trái để tiếp tục trên QL1A", coordinate: Self.hcmcOrigin.destination(distanceMeters: 700.0, bearingDegrees: 0.0)),
+            RouteStepHint(distanceFromStart: 950.0, instructions: "Giữ bên phải để đi tiếp", coordinate: Self.hcmcOrigin.destination(distanceMeters: 950.0, bearingDegrees: 0.0)),
+        ]
+        let vnRoute = SimulatedRoute.build(rawCoordinates: [Self.hcmcOrigin, end], stepHints: vietnameseActionHints)
+        #expect(vnRoute.events.count == 4)
+        #expect(vnRoute.events.allSatisfy { $0.kind == .junction && $0.isStopCandidate })
+    }
+
+    @Test("Regression #51.4: Skips synthetic 0m Depart when empty first hint is followed by a real 0m hint")
+    func noDuplicateZeroMeterDepartStep() {
+        let p0 = Self.hcmcOrigin
+        let p1 = p0.destination(distanceMeters: 450.0, bearingDegrees: 0.0)
+        let p2 = p1.destination(distanceMeters: 450.0, bearingDegrees: 90.0)
+
+        let hintsWithRealStart = [
+            RouteStepHint(distanceFromStart: 0.0, instructions: "", coordinate: p0),
+            RouteStepHint(distanceFromStart: 0.0, instructions: "Head north on Market St", coordinate: p0),
+            RouteStepHint(distanceFromStart: 450.0, instructions: "Turn right onto 2nd St", coordinate: p1),
+        ]
+        let route = SimulatedRoute.build(rawCoordinates: [p0, p1, p2], stepHints: hintsWithRealStart)
+        #expect(route.navigationSteps.count == 3)
+        #expect(route.navigationSteps[0].instruction == "Head north on Market St")
+        #expect(route.navigationSteps[0].startDistance == 0.0)
+        #expect(route.navigationSteps[1].maneuver == .right)
+        #expect(route.navigationSteps[2].maneuver == .arrive)
+
+        // When no subsequent 0m hint exists, empty first hint still synthesizes "Depart"
+        let hintsWithoutRealStart = [
+            RouteStepHint(distanceFromStart: 0.0, instructions: "", coordinate: p0),
+            RouteStepHint(distanceFromStart: 450.0, instructions: "Turn right onto 2nd St", coordinate: p1),
+        ]
+        let departRoute = SimulatedRoute.build(rawCoordinates: [p0, p1, p2], stepHints: hintsWithoutRealStart)
+        #expect(departRoute.navigationSteps.count == 3)
+        #expect(departRoute.navigationSteps[0].maneuver == .depart)
+        #expect(departRoute.navigationSteps[0].instruction == "Depart")
+    }
 }

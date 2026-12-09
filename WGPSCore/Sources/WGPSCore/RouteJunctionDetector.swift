@@ -167,17 +167,17 @@ public enum RouteJunctionDetector {
     /// Unicode word-bounded pattern matching English and Vietnamese navigation turn/intersection keywords
     /// without matching street names like "Wright St", "Turnberry Ln", or "Crossroad Ave".
     private static let junctionKeywordPattern =
-        #"(?<![\p{L}\p{N}])(?:turn|left|right|roundabout|rotary|traffic\s+circle|intersection|junction|merge|exit|ramp|u-?turn|keep\s+left|keep\s+right|fork|cross|traffic\s+light|signal|stop\s+sign|rẽ\s+trái|rẽ\s+phải|rẽ\s+ngoặt\s+sang\s+trái|rẽ\s+ngoặt\s+sang\s+phải|rẽ\s+gắt\s+sang\s+trái|rẽ\s+gắt\s+sang\s+phải|quẹo\s+trái|quẹo\s+phải|vòng\s+xoay|vòng\s+xuyến|bùng\s+binh|quay\s+đầu|nhập\s+làn|lối\s+ra|giao\s+lộ|ngã\s+tư|ngã\s+ba|chếch\s+sang\s+trái|chếch\s+sang\s+phải|giữ\s+làn\s+trái|giữ\s+làn\s+phải|đi\s+về\s+phía\s+bên\s+trái|đi\s+về\s+phía\s+bên\s+phải)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:turn|left|right|roundabout|rotary|traffic\s+circle|intersection|junction|merge|exit|ramp|u-?turn|keep\s+left|keep\s+right|fork|cross|traffic\s+light|signal|stop\s+sign|rẽ\s+trái|rẽ\s+phải|rẽ\s+sang\s+trái|rẽ\s+sang\s+phải|rẽ\s+ngoặt\s+sang\s+trái|rẽ\s+ngoặt\s+sang\s+phải|rẽ\s+gắt\s+sang\s+trái|rẽ\s+gắt\s+sang\s+phải|rẽ\s+nhẹ\s+sang\s+trái|rẽ\s+nhẹ\s+sang\s+phải|quẹo\s+trái|quẹo\s+phải|vòng\s+xoay|vòng\s+xuyến|bùng\s+binh|quay\s+đầu|nhập\s+làn|lối\s+ra|giao\s+lộ|ngã\s+tư|ngã\s+ba|chếch\s+sang\s+trái|chếch\s+sang\s+phải|giữ\s+làn\s+trái|giữ\s+làn\s+phải|giữ\s+bên\s+trái|giữ\s+bên\s+phải|đi\s+về\s+phía\s+bên\s+trái|đi\s+về\s+phía\s+bên\s+phải)(?![\p{L}\p{N}])"#
 
     /// ASCII-folded Vietnamese multi-word fallback for unaccented junction instructions.
     private static let junctionVietnameseASCIIPattern =
-        #"(?<![\p{L}\p{N}])(?:re\s+trai|re\s+phai|re\s+ngoat\s+sang\s+trai|re\s+ngoat\s+sang\s+phai|re\s+gat\s+sang\s+trai|re\s+gat\s+sang\s+phai|queo\s+trai|queo\s+phai|vong\s+xoay|vong\s+xuyen|bung\s+binh|quay\s+dau|nhap\s+lan|loi\s+ra|giao\s+lo|nga\s+tu|nga\s+ba|chech\s+sang\s+trai|chech\s+sang\s+phai|giu\s+lan\s+trai|giu\s+lan\s+phai|di\s+ve\s+phia\s+ben\s+trai|di\s+ve\s+phia\s+ben\s+phai)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:re\s+trai|re\s+phai|re\s+sang\s+trai|re\s+sang\s+phai|re\s+ngoat\s+sang\s+trai|re\s+ngoat\s+sang\s+phai|re\s+gat\s+sang\s+trai|re\s+gat\s+sang\s+phai|re\s+nhe\s+sang\s+trai|re\s+nhe\s+sang\s+phai|queo\s+trai|queo\s+phai|vong\s+xoay|vong\s+xuyen|bung\s+binh|quay\s+dau|nhap\s+lan|loi\s+ra|giao\s+lo|nga\s+tu|nga\s+ba|chech\s+sang\s+trai|chech\s+sang\s+phai|giu\s+lan\s+trai|giu\s+lan\s+phai|giu\s+ben\s+trai|giu\s+ben\s+phai|di\s+ve\s+phia\s+ben\s+trai|di\s+ve\s+phia\s+ben\s+phai)(?![\p{L}\p{N}])"#
 
     /// Unicode word-bounded pattern matching English and Vietnamese start/arrival instructions (including
-    /// Apple MapKit's "The destination is on your right", "Arrive at destination on the left",
-    /// and "Điểm đến ở bên phải của bạn").
+    /// Apple MapKit's "The destination is on your right", "You have arrived on the right",
+    /// "Arrive at destination on the left", and "Điểm đến ở bên phải của bạn").
     private static let arrivalInstructionPattern =
-        #"(?<![\p{L}\p{N}])(?:arrive|arrives|arriving|arrival|destination|điểm\s+đến|đến\s+nơi|tới\s+nơi)(?![\p{L}\p{N}])"#
+        #"(?<![\p{L}\p{N}])(?:arrive|arrived|arrives|arriving|arrival|destination|điểm\s+đến|đến\s+nơi|tới\s+nơi)(?![\p{L}\p{N}])"#
 
     /// ASCII-folded Vietnamese multi-word fallback for unaccented arrival instructions.
     private static let arrivalVietnameseASCIIPattern =
@@ -453,11 +453,12 @@ public enum RouteJunctionDetector {
 
     private static func containsJunctionKeyword(_ normalizedInstructions: String) -> Bool {
         guard !normalizedInstructions.isEmpty else { return false }
-        if TextMatcher.matches(normalizedInstructions, pattern: junctionKeywordPattern) {
+        let actionClause = TextMatcher.maneuverActionClause(from: normalizedInstructions)
+        if TextMatcher.matches(actionClause, pattern: junctionKeywordPattern) {
             return true
         }
-        let folded = TextMatcher.foldVietnameseASCII(normalizedInstructions)
-        return TextMatcher.matches(folded, pattern: junctionVietnameseASCIIPattern)
+        let foldedClause = TextMatcher.foldVietnameseASCII(actionClause)
+        return TextMatcher.matches(foldedClause, pattern: junctionVietnameseASCIIPattern)
     }
 
     private static func isPureStartOrArrivalInstruction(_ normalized: String) -> Bool {
