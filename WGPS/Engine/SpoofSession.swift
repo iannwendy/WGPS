@@ -54,6 +54,8 @@ final class SpoofSession: ObservableObject {
     }
     @Published var activeRoute: SimulatedRoute?
     @Published var routeSnapshot: RouteSnapshot?
+    @Published var activeNavigation: ActiveNavigationProgress? = nil
+    @Published var routeDestinationName: String? = nil
     @Published var isJoystickActive: Bool = false
     @Published var isVPNConnected: Bool = false
     @Published var lastErrorMessage: String?
@@ -213,6 +215,8 @@ final class SpoofSession: ObservableObject {
         cancelMotionAndKeepAliveTasks()
         activeRoute = nil
         routeSnapshot = nil
+        activeNavigation = nil
+        routeDestinationName = nil
         physicsEngine = nil
         isJoystickActive = false
         joystickDX = 0
@@ -282,6 +286,8 @@ final class SpoofSession: ObservableObject {
         physicsEngine = nil
         activeRoute = nil
         routeSnapshot = nil
+        activeNavigation = nil
+        routeDestinationName = nil
         isJoystickActive = false
         joystickDX = 0
         joystickDY = 0
@@ -312,7 +318,12 @@ final class SpoofSession: ObservableObject {
 
     /// Starts simulating `route` using `RoutePhysicsEngine` at 4 Hz with 2 Hz coalesced DVT streaming.
     /// On arrival, transitions cleanly to holding the final spoofed coordinate via stationary keep-alive.
-    func startRoute(_ route: SimulatedRoute, mode: TravelMode? = nil, pairingPath: String) {
+    func startRoute(
+        _ route: SimulatedRoute,
+        mode: TravelMode? = nil,
+        destinationName: String? = nil,
+        pairingPath: String
+    ) {
         guard route.coordinates.count >= 2 else {
             lastErrorMessage = "Route must contain at least 2 points."
             return
@@ -348,6 +359,13 @@ final class SpoofSession: ObservableObject {
         activeRoute = route
         let initialSnapshot = engine.currentSnapshot
         routeSnapshot = initialSnapshot
+        let trimmedDestination = destinationName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        routeDestinationName = (trimmedDestination?.isEmpty == false) ? trimmedDestination : nil
+        activeNavigation = NavigationStepBuilder.progress(
+            for: route.navigationSteps,
+            atDistance: 0,
+            totalDistance: route.totalDistance
+        )
 
         currentPairingPath = trimmedPairing
         lastErrorMessage = nil
@@ -391,6 +409,8 @@ final class SpoofSession: ObservableObject {
                 self.physicsEngine = nil
                 self.activeRoute = nil
                 self.routeSnapshot = nil
+                self.activeNavigation = nil
+                self.routeDestinationName = nil
                 if stateAfterStart.isDropped {
                     self.notifyDropIfNeeded(error.localizedDescription)
                 } else if stateAfterStart == .idle {
@@ -438,6 +458,11 @@ final class SpoofSession: ObservableObject {
                 let snapshot = activeEngine.tick(dt: dt)
                 self.physicsEngine = activeEngine
                 self.routeSnapshot = snapshot
+                self.activeNavigation = NavigationStepBuilder.progress(
+                    for: route.navigationSteps,
+                    atDistance: snapshot.phase == .arrived ? route.totalDistance : snapshot.distanceTraveled,
+                    totalDistance: route.totalDistance
+                )
                 self.simulated = snapshot.coordinate.clCoordinate
                 self.simulatedHeading = snapshot.bearingDegrees
 
@@ -567,6 +592,8 @@ final class SpoofSession: ObservableObject {
         physicsEngine = nil
         activeRoute = nil
         routeSnapshot = nil
+        activeNavigation = nil
+        routeDestinationName = nil
         stationaryDrift.reset()
 
         isJoystickActive = true
