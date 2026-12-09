@@ -122,7 +122,7 @@ struct MapHomeView: View {
         .onChange(of: session.pin?.latitude) { _, newValue in
             if newValue == nil { pinSelected = false }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .locusImportGPX)) { note in
+        .onReceive(NotificationCenter.default.publisher(for: .wgpsImportGPX)) { note in
             guard let url = note.object as? URL else { return }
             importGPX(url)
         }

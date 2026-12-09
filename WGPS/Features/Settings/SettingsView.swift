@@ -8,7 +8,6 @@ struct SettingsView: View {
 
     @State private var showImporter = false
     @State private var showPairOnDevice = false
-    @State private var showNameEasterEgg = false
     @State private var tunnelIP = TunnelConfig.targetIP
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
     @Environment(\.scenePhase) private var scenePhase
@@ -109,22 +108,6 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-
-                Section {
-                    Button {
-                        showNameEasterEgg = true
-                    } label: {
-                        Text("locus, n. — a place. From the Latin for where you are.")
-                            .font(.footnote.italic())
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -152,9 +135,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showPairOnDevice) {
                 PairOnDeviceView()
                     .environmentObject(pairing)
-            }
-            .fullScreenCover(isPresented: $showNameEasterEgg) {
-                LocusEasterEggView()
             }
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
