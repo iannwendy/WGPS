@@ -101,9 +101,8 @@ jobs:
             -scheme WGPS \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$PWD/build/DerivedData-sim" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
 
       - name: Build Release arm64 iOS device app (unsigned)
         run: |
@@ -166,14 +165,22 @@ jobs:
           fi
 
           echo "=== Verify zero macOS sandbox / hardcoded get-task-allow entitlements ==="
+          if grep -q "CODE_SIGN_ENTITLEMENTS" project.yml WGPS.xcodeproj/project.pbxproj; then
+            echo "ERROR: CODE_SIGN_ENTITLEMENTS found in project configuration!"
+            exit 1
+          fi
           if find Payload/WGPS.app -name "*.entitlements" | grep -q .; then
             echo "ERROR: Unexpected .entitlements file bundled inside WGPS.app"
             exit 1
           fi
-          ENT_OUT=$(codesign -d --entitlements :- Payload/WGPS.app 2>&1 || true)
+          ENT_OUT=$(codesign -d --entitlements - "$APP_PATH" 2>&1 || true)
           echo "$ENT_OUT"
           if echo "$ENT_OUT" | grep -E "com\.apple\.security\.network|get-task-allow"; then
-            echo "ERROR: Forbidden entitlement found in WGPS.app!"
+            echo "ERROR: Forbidden entitlement found in built WGPS.app!"
+            exit 1
+          fi
+          if otool -l Payload/WGPS.app/WGPS | grep -q "__entitlements"; then
+            echo "ERROR: Embedded __entitlements section found in WGPS Mach-O binary!"
             exit 1
           fi
 

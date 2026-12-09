@@ -55,11 +55,7 @@ final class WGPSTests: XCTestCase {
 
     func testAppBundleInfoRebranded() {
         let bundle = Bundle(for: PairCallbackBox.self)
-        if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
-            XCTAssertEqual(displayName, "WGPS")
-        }
-        if let bundleID = bundle.bundleIdentifier {
-            XCTAssertEqual(bundleID, "com.iannwendy.wgps")
-        }
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "WGPS")
+        XCTAssertEqual(bundle.bundleIdentifier, "com.iannwendy.wgps")
     }
 }

@@ -1,5 +1,7 @@
 build/
 dist/
+.build/
+.swiftpm/
 .DerivedData/
 DerivedData/
 WGPS.xcodeproj/
