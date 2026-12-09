@@ -57,6 +57,8 @@ public struct SimulatedRoute: Equatable, Codable, Sendable {
     public let expectedTravelTime: TimeInterval
     public let events: [RouteEvent]
     public let suggestedDriveSpeedMPS: Double
+    public let name: String
+    public let navigationSteps: [NavigationStep]
 
     public init(
         coordinates: [GeoCoordinate],
@@ -64,7 +66,9 @@ public struct SimulatedRoute: Equatable, Codable, Sendable {
         totalDistance: Double,
         expectedTravelTime: TimeInterval,
         events: [RouteEvent],
-        suggestedDriveSpeedMPS: Double
+        suggestedDriveSpeedMPS: Double,
+        name: String = "",
+        navigationSteps: [NavigationStep] = []
     ) {
         self.coordinates = coordinates
         self.cumulativeDistances = cumulativeDistances
@@ -72,15 +76,41 @@ public struct SimulatedRoute: Equatable, Codable, Sendable {
         self.expectedTravelTime = expectedTravelTime
         self.events = events
         self.suggestedDriveSpeedMPS = suggestedDriveSpeedMPS
+        self.name = name
+        self.navigationSteps = navigationSteps
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case coordinates
+        case cumulativeDistances
+        case totalDistance
+        case expectedTravelTime
+        case events
+        case suggestedDriveSpeedMPS
+        case name
+        case navigationSteps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.coordinates = try container.decode([GeoCoordinate].self, forKey: .coordinates)
+        self.cumulativeDistances = try container.decode([Double].self, forKey: .cumulativeDistances)
+        self.totalDistance = try container.decode(Double.self, forKey: .totalDistance)
+        self.expectedTravelTime = try container.decode(TimeInterval.self, forKey: .expectedTravelTime)
+        self.events = try container.decode([RouteEvent].self, forKey: .events)
+        self.suggestedDriveSpeedMPS = try container.decode(Double.self, forKey: .suggestedDriveSpeedMPS)
+        self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.navigationSteps = try container.decodeIfPresent([NavigationStep].self, forKey: .navigationSteps) ?? []
     }
 
     /// Builds a resampled `SimulatedRoute` with cumulative distances, smart drive speed hint,
-    /// and dual-source detected curves and junctions.
+    /// dual-source detected curves and junctions, and turn-by-turn navigation steps.
     public static func build(
         rawCoordinates: [GeoCoordinate],
         stepHints: [RouteStepHint] = [],
         expectedTravelTime: TimeInterval = 0.0,
-        resampleSpacing: Double = 8.0
+        resampleSpacing: Double = 8.0,
+        name: String = ""
     ) -> SimulatedRoute {
         let validRaw = rawCoordinates.filter(\.isValid)
         let resampled = PolylineMath.resample(validRaw, spacingMeters: resampleSpacing)
@@ -105,13 +135,22 @@ public struct SimulatedRoute: Equatable, Codable, Sendable {
             stepHints: stepHints
         )
 
+        let navigationSteps = NavigationStepBuilder.buildSteps(
+            from: stepHints,
+            coordinates: resampled,
+            cumulativeDistances: cumDist,
+            events: events
+        )
+
         return SimulatedRoute(
             coordinates: resampled,
             cumulativeDistances: cumDist,
             totalDistance: total,
             expectedTravelTime: safeExpectedTime,
             events: events,
-            suggestedDriveSpeedMPS: suggestedDrive
+            suggestedDriveSpeedMPS: suggestedDrive,
+            name: name,
+            navigationSteps: navigationSteps
         )
     }
 }
@@ -125,15 +164,24 @@ public enum RouteJunctionDetector {
     /// Margin (meters) from route start and end where route-step start/arrive instructions are skipped.
     public static let endpointExclusionMeters: Double = 15.0
 
-    /// Word-bounded pattern matching navigation turn/intersection keywords without matching street names
-    /// like "Wright St", "Turnberry Ln", or "Crossroad Ave".
+    /// Unicode word-bounded pattern matching English and Vietnamese navigation turn/intersection keywords
+    /// without matching street names like "Wright St", "Turnberry Ln", or "Crossroad Ave".
     private static let junctionKeywordPattern =
-        #"\b(?:turn|left|right|roundabout|rotary|traffic\s+circle|intersection|junction|merge|exit|ramp|u-?turn|keep\s+left|keep\s+right|fork|cross|traffic\s+light|signal|stop\s+sign)\b"#
+        #"(?<![\p{L}\p{N}])(?:turn|left|right|roundabout|rotary|traffic\s+circle|intersection|junction|merge|exit|ramp|u-?turn|keep\s+left|keep\s+right|fork|cross|traffic\s+light|signal|stop\s+sign|rẽ\s+trái|rẽ\s+phải|rẽ\s+ngoặt\s+sang\s+trái|rẽ\s+ngoặt\s+sang\s+phải|rẽ\s+gắt\s+sang\s+trái|rẽ\s+gắt\s+sang\s+phải|quẹo\s+trái|quẹo\s+phải|vòng\s+xoay|vòng\s+xuyến|bùng\s+binh|quay\s+đầu|nhập\s+làn|lối\s+ra|giao\s+lộ|ngã\s+tư|ngã\s+ba|chếch\s+sang\s+trái|chếch\s+sang\s+phải|giữ\s+làn\s+trái|giữ\s+làn\s+phải|đi\s+về\s+phía\s+bên\s+trái|đi\s+về\s+phía\s+bên\s+phải)(?![\p{L}\p{N}])"#
 
-    /// Word-bounded pattern matching start/arrival instructions (including Apple MapKit's
-    /// "The destination is on your right" and "Arrive at destination on the left").
+    /// ASCII-folded Vietnamese multi-word fallback for unaccented junction instructions.
+    private static let junctionVietnameseASCIIPattern =
+        #"(?<![\p{L}\p{N}])(?:re\s+trai|re\s+phai|re\s+ngoat\s+sang\s+trai|re\s+ngoat\s+sang\s+phai|re\s+gat\s+sang\s+trai|re\s+gat\s+sang\s+phai|queo\s+trai|queo\s+phai|vong\s+xoay|vong\s+xuyen|bung\s+binh|quay\s+dau|nhap\s+lan|loi\s+ra|giao\s+lo|nga\s+tu|nga\s+ba|chech\s+sang\s+trai|chech\s+sang\s+phai|giu\s+lan\s+trai|giu\s+lan\s+phai|di\s+ve\s+phia\s+ben\s+trai|di\s+ve\s+phia\s+ben\s+phai)(?![\p{L}\p{N}])"#
+
+    /// Unicode word-bounded pattern matching English and Vietnamese start/arrival instructions (including
+    /// Apple MapKit's "The destination is on your right", "Arrive at destination on the left",
+    /// and "Điểm đến ở bên phải của bạn").
     private static let arrivalInstructionPattern =
-        #"\b(?:arrive|arrives|arriving|arrival|destination)\b"#
+        #"(?<![\p{L}\p{N}])(?:arrive|arrives|arriving|arrival|destination|điểm\s+đến|đến\s+nơi|tới\s+nơi)(?![\p{L}\p{N}])"#
+
+    /// ASCII-folded Vietnamese multi-word fallback for unaccented arrival instructions.
+    private static let arrivalVietnameseASCIIPattern =
+        #"(?<![\p{L}\p{N}])(?:diem\s+den|den\s+noi|toi\s+noi)(?![\p{L}\p{N}])"#
 
     private struct Candidate {
         var distance: Double
@@ -182,8 +230,8 @@ public enum RouteJunctionDetector {
                 continue
             }
 
-            let lowerInstructions = hint.instructions.lowercased()
-            if isPureStartOrArrivalInstruction(lowerInstructions) {
+            let normalizedInstructions = TextMatcher.normalizeNFC(hint.instructions)
+            if isPureStartOrArrivalInstruction(normalizedInstructions) {
                 continue
             }
 
@@ -195,7 +243,7 @@ public enum RouteJunctionDetector {
                 totalDistance: totalDistance
             )
 
-            let hasKeyword = containsJunctionKeyword(lowerInstructions)
+            let hasKeyword = containsJunctionKeyword(normalizedInstructions)
             if hasKeyword || localAngle >= 25.0 {
                 let interpolated = PolylineMath.interpolate(
                     along: coordinates,
@@ -403,20 +451,22 @@ public enum RouteJunctionDetector {
         )
     }
 
-    private static func containsJunctionKeyword(_ lowercasedInstructions: String) -> Bool {
-        guard !lowercasedInstructions.isEmpty else { return false }
-        return lowercasedInstructions.range(
-            of: junctionKeywordPattern,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+    private static func containsJunctionKeyword(_ normalizedInstructions: String) -> Bool {
+        guard !normalizedInstructions.isEmpty else { return false }
+        if TextMatcher.matches(normalizedInstructions, pattern: junctionKeywordPattern) {
+            return true
+        }
+        let folded = TextMatcher.foldVietnameseASCII(normalizedInstructions)
+        return TextMatcher.matches(folded, pattern: junctionVietnameseASCIIPattern)
     }
 
-    private static func isPureStartOrArrivalInstruction(_ lowercased: String) -> Bool {
-        guard !lowercased.isEmpty else { return false }
-        return lowercased.range(
-            of: arrivalInstructionPattern,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+    private static func isPureStartOrArrivalInstruction(_ normalized: String) -> Bool {
+        guard !normalized.isEmpty else { return false }
+        if TextMatcher.matches(normalized, pattern: arrivalInstructionPattern) {
+            return true
+        }
+        let folded = TextMatcher.foldVietnameseASCII(normalized)
+        return TextMatcher.matches(folded, pattern: arrivalVietnameseASCIIPattern)
     }
 
     private static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
