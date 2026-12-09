@@ -40,6 +40,19 @@ public enum LocationBackendError: Error, Equatable, Sendable, LocalizedError {
             return message
         }
     }
+
+    /// Attaches a concrete FFI / transport diagnostic detail to a base backend error while
+    /// preserving the user-friendly primary error message.
+    public static func detailed(
+        _ base: LocationBackendError,
+        detail: String?
+    ) -> LocationBackendError {
+        guard let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return base
+        }
+        return .custom("\(base.localizedDescription)\n\nDetail: \(trimmed)")
+    }
 }
 
 /// Abstract async location simulation backend so `FixedTeleportController` is 100% testable without `idevice` FFI.
