@@ -25,7 +25,6 @@ struct WGPSApp: App {
             }
             .environmentObject(session)
             .environmentObject(pairing)
-            .preferredColorScheme(.dark)
             .onOpenURL { url in
                 handleIncoming(url)
             }
