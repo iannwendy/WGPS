@@ -290,6 +290,227 @@ final class WGPSTests: XCTestCase {
         XCTAssertEqual(engine.phase, .arrived)
     }
 
+    // MARK: - v1.1 Localization (en.lproj & vi.lproj) Integration
+
+    func testBundledLocalizationResourcesAndLiveLanguageSwitching() throws {
+        let previousLanguage = UserDefaults.standard.string(forKey: WGPSLanguage.defaultsKey)
+        defer {
+            if let previousLanguage {
+                UserDefaults.standard.set(previousLanguage, forKey: WGPSLanguage.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: WGPSLanguage.defaultsKey)
+            }
+        }
+
+        // Verify both en.lproj and vi.lproj bundles and their .strings tables are embedded in WGPS.app
+        let enLprojPath = try XCTUnwrap(
+            Bundle.main.path(forResource: "en", ofType: "lproj"),
+            "Expected en.lproj bundle inside WGPS.app"
+        )
+        let viLprojPath = try XCTUnwrap(
+            Bundle.main.path(forResource: "vi", ofType: "lproj"),
+            "Expected vi.lproj bundle inside WGPS.app"
+        )
+        let enBundle = try XCTUnwrap(Bundle(path: enLprojPath))
+        let viBundle = try XCTUnwrap(Bundle(path: viLprojPath))
+        XCTAssertNotNil(enBundle.path(forResource: "Localizable", ofType: "strings"))
+        XCTAssertNotNil(enBundle.path(forResource: "InfoPlist", ofType: "strings"))
+        XCTAssertNotNil(viBundle.path(forResource: "Localizable", ofType: "strings"))
+        XCTAssertNotNil(viBundle.path(forResource: "InfoPlist", ofType: "strings"))
+
+        let synthesizedRightStep = NavigationStep(
+            id: 1,
+            startDistance: 200.0,
+            stepDistance: 100.0,
+            instruction: "Turn right",
+            streetName: nil,
+            maneuver: .right,
+            coordinate: GeoCoordinate(latitude: 10.7769, longitude: 106.7009)
+        )
+        let verbatimMapKitStep = NavigationStep(
+            id: 2,
+            startDistance: 300.0,
+            stepDistance: 150.0,
+            instruction: "Rẽ phải vào đường Lê Lợi",
+            streetName: "đường Lê Lợi",
+            maneuver: .right,
+            coordinate: GeoCoordinate(latitude: 10.7779, longitude: 106.7019)
+        )
+
+        // English mode
+        UserDefaults.standard.set(WGPSLanguage.english.rawValue, forKey: WGPSLanguage.defaultsKey)
+        XCTAssertEqual(L10n.currentLanguage, .english)
+        XCTAssertEqual(L10n.preferredLanguageCode, "en")
+        XCTAssertEqual(L10n.tr("map.action.teleport_here"), "Teleport here")
+        XCTAssertNotEqual(L10n.tr("map.action.teleport_here"), "map.action.teleport_here")
+        XCTAssertEqual(L10n.tr("chooser.start_navigation"), "Start Navigation")
+        XCTAssertNotEqual(L10n.tr("chooser.start_navigation"), "chooser.start_navigation")
+        XCTAssertEqual(L10n.tr("nav.directions_title"), "Directions")
+        XCTAssertEqual(TravelMode.drive.localizedName, "Drive")
+        XCTAssertEqual(SimulationPhase.cruising.localizedLabel, "On the move")
+        XCTAssertEqual(L10n.formatETA(240.0), "4 min")
+        XCTAssertEqual(synthesizedRightStep.localizedInstruction, "Turn right")
+        XCTAssertEqual(verbatimMapKitStep.localizedInstruction, "Rẽ phải vào đường Lê Lợi")
+
+        // Vietnamese mode
+        UserDefaults.standard.set(WGPSLanguage.vietnamese.rawValue, forKey: WGPSLanguage.defaultsKey)
+        XCTAssertEqual(L10n.currentLanguage, .vietnamese)
+        XCTAssertEqual(L10n.preferredLanguageCode, "vi")
+        XCTAssertEqual(L10n.tr("map.action.teleport_here"), "Dịch chuyển tới đây")
+        XCTAssertNotEqual(L10n.tr("map.action.teleport_here"), "map.action.teleport_here")
+        XCTAssertEqual(L10n.tr("chooser.start_navigation"), "Bắt đầu dẫn đường")
+        XCTAssertNotEqual(L10n.tr("chooser.start_navigation"), "chooser.start_navigation")
+        XCTAssertEqual(L10n.tr("nav.directions_title"), "Các bước chỉ đường")
+        XCTAssertEqual(TravelMode.drive.localizedName, "Lái xe")
+        XCTAssertEqual(SimulationPhase.cruising.localizedLabel, "Đang di chuyển")
+        XCTAssertEqual(L10n.formatETA(240.0), "4 phút")
+        XCTAssertEqual(synthesizedRightStep.localizedInstruction, "Rẽ phải")
+        XCTAssertEqual(verbatimMapKitStep.localizedInstruction, "Rẽ phải vào đường Lê Lợi")
+    }
+
+    // MARK: - v1.1 Turn-by-Turn NavigationStepBuilder & RouteOption Integration
+
+    func testNavigationStepBuilderBilingualInferenceAndMonotonicCountdown() throws {
+        // Bilingual English & Vietnamese maneuver classification
+        XCTAssertEqual(ManeuverKind.infer(from: "Turn right onto Market St"), .right)
+        XCTAssertEqual(ManeuverKind.infer(from: "Keep left toward US-101"), .slightLeft)
+        XCTAssertEqual(ManeuverKind.infer(from: "Enter the roundabout"), .roundabout)
+        XCTAssertEqual(ManeuverKind.infer(from: "Make a U-turn"), .uTurn)
+        XCTAssertEqual(ManeuverKind.infer(from: "You have arrived on the right"), .arrive)
+        XCTAssertEqual(ManeuverKind.infer(from: "Continue straight onto Right Ave"), .straight)
+
+        XCTAssertEqual(ManeuverKind.infer(from: "Rẽ trái vào đường Nguyễn Huệ"), .left)
+        XCTAssertEqual(ManeuverKind.infer(from: "Rẽ sang phải vào Lê Lợi"), .right)
+        XCTAssertEqual(ManeuverKind.infer(from: "Giữ bên trái"), .slightLeft)
+        XCTAssertEqual(ManeuverKind.infer(from: "Đi vào vòng xoay"), .roundabout)
+        XCTAssertEqual(ManeuverKind.infer(from: "Quay đầu"), .uTurn)
+        XCTAssertEqual(ManeuverKind.infer(from: "Điểm đến ở bên phải của bạn"), .arrive)
+
+        XCTAssertEqual(NavigationStepBuilder.extractStreetName(from: "Turn right onto Market St"), "Market St")
+        XCTAssertEqual(NavigationStepBuilder.extractStreetName(from: "Rẽ trái vào đường Nguyễn Huệ"), "đường Nguyễn Huệ")
+
+        // Build a 2-leg 600m route with Vietnamese & English step hints (including trailing arrival offset)
+        let start = GeoCoordinate(latitude: 10.7769, longitude: 106.7009)
+        let corner = start.destination(distanceMeters: 300.0, bearingDegrees: 0.0)
+        let end = corner.destination(distanceMeters: 300.0, bearingDegrees: 90.0)
+
+        let hints = [
+            RouteStepHint(distanceFromStart: 0.0, instructions: "Đi về hướng Bắc trên đường Đồng Khởi", coordinate: start),
+            RouteStepHint(distanceFromStart: 300.0, instructions: "Rẽ phải vào đường Lê Lợi", coordinate: corner),
+            RouteStepHint(distanceFromStart: 585.0, instructions: "Điểm đến ở bên phải của bạn", coordinate: end),
+        ]
+        let route = SimulatedRoute.build(
+            rawCoordinates: [start, corner, end],
+            stepHints: hints,
+            expectedTravelTime: 60.0,
+            name: "Lê Lợi"
+        )
+
+        XCTAssertEqual(route.navigationSteps.count, 3)
+        XCTAssertEqual(route.navigationSteps[0].maneuver, .straight)
+        XCTAssertEqual(route.navigationSteps[1].maneuver, .right)
+        XCTAssertEqual(route.navigationSteps[1].streetName, "đường Lê Lợi")
+        XCTAssertEqual(route.navigationSteps[2].maneuver, .arrive)
+        XCTAssertEqual(route.navigationSteps[2].startDistance, route.totalDistance, accuracy: 1e-6)
+
+        // Verify monotonic countdown within each step and smooth progression to arrival
+        var previousStepIndex = -1
+        var previousDistance = Double.infinity
+        let sampleDistances: [Double] = [0, 50, 150, 250, 295, 305, 420, 550, 588, 594, route.totalDistance]
+
+        for traveled in sampleDistances {
+            let progress = try XCTUnwrap(
+                NavigationStepBuilder.progress(
+                    for: route.navigationSteps,
+                    atDistance: traveled,
+                    totalDistance: route.totalDistance
+                )
+            )
+            XCTAssertGreaterThanOrEqual(progress.currentStepIndex, previousStepIndex)
+            if progress.currentStepIndex == previousStepIndex {
+                XCTAssertLessThanOrEqual(
+                    progress.distanceToManeuver,
+                    previousDistance + 1e-6,
+                    "Countdown must be monotonic within step \(progress.currentStepIndex) at traveled=\(traveled)"
+                )
+            }
+            previousStepIndex = progress.currentStepIndex
+            previousDistance = progress.distanceToManeuver
+        }
+
+        let arrivalProgress = try XCTUnwrap(
+            NavigationStepBuilder.progress(
+                for: route.navigationSteps,
+                atDistance: route.totalDistance,
+                totalDistance: route.totalDistance
+            )
+        )
+        XCTAssertEqual(arrivalProgress.currentStep.maneuver, .arrive)
+        XCTAssertEqual(arrivalProgress.distanceToManeuver, 0.0, accuracy: 1e-6)
+        XCTAssertNil(arrivalProgress.nextStep)
+        XCTAssertEqual(arrivalProgress.remainingStepsCount, 0)
+    }
+
+    func testRouteOptionLocalizationBadgesMidpointAndNoRoadGeometryError() {
+        let previousLanguage = UserDefaults.standard.string(forKey: WGPSLanguage.defaultsKey)
+        defer {
+            if let previousLanguage {
+                UserDefaults.standard.set(previousLanguage, forKey: WGPSLanguage.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: WGPSLanguage.defaultsKey)
+            }
+        }
+
+        let start = GeoCoordinate(latitude: 10.7769, longitude: 106.7009)
+        let end = start.destination(distanceMeters: 600.0, bearingDegrees: 90.0)
+        let namedRoute = SimulatedRoute.build(rawCoordinates: [start, end], expectedTravelTime: 50.0, name: "Nguyễn Huệ")
+        let unnamedRoute = SimulatedRoute.build(rawCoordinates: [start, end], expectedTravelTime: 55.0, name: "")
+
+        let fastestOption = RouteOption(title: "Via Nguyễn Huệ", badge: "Fastest", route: namedRoute)
+        let viFastestOption = RouteOption(title: "Qua Nguyễn Huệ", badge: "Nhanh nhất", route: namedRoute)
+        let shortestOption = RouteOption(title: "Route 2", badge: "Shortest", route: unnamedRoute)
+        let multiStopOption = RouteOption(title: "Route 1", badge: "Multi-stop", route: unnamedRoute)
+
+        XCTAssertTrue(fastestOption.isFastestBadge)
+        XCTAssertTrue(viFastestOption.isFastestBadge)
+        XCTAssertFalse(shortestOption.isFastestBadge)
+        XCTAssertFalse(multiStopOption.isFastestBadge)
+
+        // Midpoint should sit halfway along the 600m route
+        let midpointGeo = fastestOption.midpointCoordinate.geoCoordinate
+        XCTAssertTrue(midpointGeo.isValid)
+        XCTAssertEqual(start.distance(to: midpointGeo), namedRoute.totalDistance * 0.5, accuracy: 10.0)
+
+        // English live localization of RouteOption & RouteBuilderError.noRoadGeometry
+        UserDefaults.standard.set(WGPSLanguage.english.rawValue, forKey: WGPSLanguage.defaultsKey)
+        XCTAssertEqual(fastestOption.localizedTitle, "Via Nguyễn Huệ")
+        XCTAssertEqual(fastestOption.localizedBadge, "Fastest")
+        XCTAssertEqual(shortestOption.localizedTitle, "Route 2")
+        XCTAssertEqual(shortestOption.localizedBadge, "Shortest")
+        XCTAssertEqual(multiStopOption.localizedBadge, "Multi-stop")
+
+        let noRoadLeg0 = RouteBuilderError.noRoadGeometry(legIndex: 0)
+        let noRoadLeg1 = RouteBuilderError.noRoadGeometry(legIndex: 1)
+        XCTAssertEqual(noRoadLeg0, .noRoadGeometry(legIndex: 0))
+        XCTAssertNotEqual(noRoadLeg0, noRoadLeg1)
+        let enError = noRoadLeg0.errorDescription ?? ""
+        XCTAssertTrue(enError.contains("leg 1"), "Expected localized English leg 1 message, got: \(enError)")
+        XCTAssertNotEqual(enError, "error.route.no_road_geometry")
+
+        // Vietnamese live localization of RouteOption & RouteBuilderError.noRoadGeometry
+        UserDefaults.standard.set(WGPSLanguage.vietnamese.rawValue, forKey: WGPSLanguage.defaultsKey)
+        XCTAssertEqual(fastestOption.localizedTitle, "Qua Nguyễn Huệ")
+        XCTAssertEqual(fastestOption.localizedBadge, "Nhanh nhất")
+        XCTAssertEqual(shortestOption.localizedTitle, "Tuyến 2")
+        XCTAssertEqual(shortestOption.localizedBadge, "Ngắn nhất")
+        XCTAssertEqual(multiStopOption.localizedBadge, "Nhiều điểm")
+        XCTAssertTrue(fastestOption.isFastestBadge)
+
+        let viError = noRoadLeg1.errorDescription ?? ""
+        XCTAssertTrue(viError.contains("chặng 2"), "Expected localized Vietnamese chặng 2 message, got: \(viError)")
+        XCTAssertNotEqual(viError, "error.route.no_road_geometry")
+    }
+
     // MARK: - Result Helpers
 
     private func assertSuccess(
