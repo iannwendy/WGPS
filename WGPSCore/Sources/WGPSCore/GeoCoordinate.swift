@@ -188,6 +188,9 @@ public enum PolylineMath {
         guard valid.count > 1 else { return valid }
         guard spacingMeters.isFinite && spacingMeters > 0.0 else { return valid }
 
+        let safeSpacing = max(0.5, spacingMeters)
+        let maxStepsPerSegment = 50_000
+
         var result: [GeoCoordinate] = [valid[0]]
         for idx in 1..<valid.count {
             let a = valid[idx - 1]
@@ -197,7 +200,13 @@ public enum PolylineMath {
                 continue
             }
 
-            let steps = max(1, Int(ceil(segDistance / spacingMeters)))
+            let rawSteps = ceil(segDistance / safeSpacing)
+            let steps: Int
+            if !rawSteps.isFinite || rawSteps >= Double(maxStepsPerSegment) {
+                steps = maxStepsPerSegment
+            } else {
+                steps = max(1, Int(rawSteps))
+            }
             let dLat = b.latitude - a.latitude
             let dLon = GeoCoordinate.shortestAngleDelta(from: a.longitude, to: b.longitude)
 

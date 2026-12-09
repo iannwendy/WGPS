@@ -184,28 +184,34 @@ public enum CoordinateParser {
         let pattern = #"@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)(?:[,/?&#]|$)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, range: range),
-              let latRange = Range(match.range(at: 1), in: text),
-              let lonRange = Range(match.range(at: 2), in: text),
-              let lat = parseStrictDouble(String(text[latRange])),
-              let lon = parseStrictDouble(String(text[lonRange])) else {
-            return nil
+        for match in regex.matches(in: text, range: range) {
+            guard let latRange = Range(match.range(at: 1), in: text),
+                  let lonRange = Range(match.range(at: 2), in: text),
+                  let lat = parseStrictDouble(String(text[latRange])),
+                  let lon = parseStrictDouble(String(text[lonRange])),
+                  let coord = validatedCoordinate(latitude: lat, longitude: lon) else {
+                continue
+            }
+            return coord
         }
-        return validatedCoordinate(latitude: lat, longitude: lon)
+        return nil
     }
 
     private static func extractGoogleDataPin(from text: String) -> GeoCoordinate? {
         let pattern = #"!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, range: range),
-              let latRange = Range(match.range(at: 1), in: text),
-              let lonRange = Range(match.range(at: 2), in: text),
-              let lat = parseStrictDouble(String(text[latRange])),
-              let lon = parseStrictDouble(String(text[lonRange])) else {
-            return nil
+        for match in regex.matches(in: text, range: range) {
+            guard let latRange = Range(match.range(at: 1), in: text),
+                  let lonRange = Range(match.range(at: 2), in: text),
+                  let lat = parseStrictDouble(String(text[latRange])),
+                  let lon = parseStrictDouble(String(text[lonRange])),
+                  let coord = validatedCoordinate(latitude: lat, longitude: lon) else {
+                continue
+            }
+            return coord
         }
-        return validatedCoordinate(latitude: lat, longitude: lon)
+        return nil
     }
 
     // MARK: - DMS / DM / Cardinal Decimal Pairs
@@ -305,8 +311,12 @@ public enum CoordinateParser {
             return nil
         }
 
-        // Reject conflicting negative sign + cardinal direction (e.g. "-48°51'N").
-        if cardinal != nil && rawDegrees < 0.0 {
+        // Preserve negative zero (`-0° 30' 0"` -> `-0.5°`) using explicit sign bit / leading minus check.
+        let isNegativeDegrees = degreesText.trimmingCharacters(in: .whitespaces).hasPrefix("-")
+            || rawDegrees.sign == .minus
+
+        // Reject conflicting negative sign + cardinal direction (e.g. "-48°51'N" or "-0°30'N").
+        if cardinal != nil && isNegativeDegrees {
             return nil
         }
 
@@ -331,7 +341,7 @@ public enum CoordinateParser {
             }
         } else {
             axis = nil
-            sign = rawDegrees < 0.0 ? -1.0 : 1.0
+            sign = isNegativeDegrees ? -1.0 : 1.0
         }
 
         let magnitude = abs(rawDegrees) + minutes / 60.0 + seconds / 3600.0

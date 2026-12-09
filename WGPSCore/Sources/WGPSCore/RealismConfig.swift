@@ -130,16 +130,17 @@ public enum SpeedUnits {
                 let feet = (safeMeters * metersToFeet).rounded()
                 return String(format: "%.0f ft", locale: posixLocale, feet)
             }
-            if miles < 100.0 {
+            if (miles * 10.0).rounded() < 1000.0 {
                 return String(format: "%.1f mi", locale: posixLocale, miles)
             }
             return String(format: "%.0f mi", locale: posixLocale, miles.rounded())
         } else {
-            if safeMeters < 1000.0 {
-                return String(format: "%.0f m", locale: posixLocale, safeMeters.rounded())
+            let roundedMeters = safeMeters.rounded()
+            if roundedMeters < 1000.0 {
+                return String(format: "%.0f m", locale: posixLocale, roundedMeters)
             }
             let km = safeMeters / 1000.0
-            if km < 100.0 {
+            if (km * 10.0).rounded() < 1000.0 {
                 return String(format: "%.1f km", locale: posixLocale, km)
             }
             return String(format: "%.0f km", locale: posixLocale, km.rounded())
@@ -152,8 +153,9 @@ public enum SpeedUnits {
         if seconds < 1.0 {
             return "0s"
         }
-        if seconds < 60.0 {
-            return "\(Int(seconds.rounded()))s"
+        let roundedSeconds = seconds.rounded()
+        if roundedSeconds < 60.0 {
+            return "\(Int(roundedSeconds))s"
         }
         let totalMinutes = max(1, Int((seconds / 60.0).rounded()))
         if totalMinutes < 60 {

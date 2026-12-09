@@ -130,12 +130,15 @@ public actor FixedTeleportController {
 
     private var targetRevision: UInt64 = 0
     private var activeResendEpoch: UInt64?
+    private var isBackendBusy = false
+    private var backendWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
         backend: any LocationBackend,
         configuration: Configuration,
         sleep: @escaping AsyncSleep = { seconds in
-            let nanos = UInt64(max(0.0, seconds) * 1_000_000_000.0)
+            let clamped = seconds.isFinite ? min(3_600.0, max(0.0, seconds)) : 0.0
+            let nanos = UInt64(clamped * 1_000_000_000.0)
             try await Task.sleep(nanoseconds: nanos)
         }
     ) {
@@ -166,10 +169,13 @@ public actor FixedTeleportController {
             return .failure(.missingPairing)
         }
 
-        // Start a fresh epoch only when transitioning out of `.idle` or `.dropped`.
-        // When already `.spoofing`, `.connecting`, or `.reconnecting`, preserve the session without calling `clear()`.
+        // Only mint a fresh epoch for a new unpinned session (`expectedEpoch == nil`) out of `.idle` or `.dropped`.
+        // When `expectedEpoch != nil` matches `sessionEpoch` (e.g. route stream recovering from a transient drop),
+        // preserve `sessionEpoch` so subsequent route ticks keep working.
         if state == .idle || state.isDropped {
-            sessionEpoch &+= 1
+            if expectedEpoch == nil {
+                sessionEpoch &+= 1
+            }
             state = .connecting
         }
 
@@ -177,8 +183,20 @@ public actor FixedTeleportController {
         targetCoordinate = coordinate
         let myEpoch = sessionEpoch
         let myRevision = targetRevision
-        let cfg = configuration
 
+        await acquireBackendLock()
+        defer { releaseBackendLock() }
+
+        // If `stop()` or a newer session arrived while waiting for the backend lock, abort before calling backend.
+        if myEpoch != sessionEpoch {
+            return .failure(.notActive)
+        }
+        // Coalesce superseded moves: let the newer `teleport(to:)` waiting behind us execute instead of sending stale coords.
+        if myRevision != targetRevision {
+            return .success(activeCoordinate ?? targetCoordinate ?? coordinate)
+        }
+
+        let cfg = configuration
         let result = await backend.set(
             coordinate: coordinate,
             pairingPath: cfg.pairingPath,
@@ -187,14 +205,14 @@ public actor FixedTeleportController {
 
         // Guard against a concurrent `stop()` or new session while the backend call was in flight.
         if myEpoch != sessionEpoch {
-            if case .success = result {
-                await cleanupLateSuccessIfIdle()
-            }
             return .failure(.notActive)
         }
 
-        // Guard against a newer `teleport(to:)` superseding this in-flight request.
+        // Guard against a newer `teleport(to:)` queued while `backend.set` was running; it will run next in FIFO order.
         if myRevision != targetRevision {
+            if case .success = result {
+                activeCoordinate = coordinate
+            }
             return result.map { coordinate }
         }
 
@@ -240,18 +258,26 @@ public actor FixedTeleportController {
         lastError = nil
 
         let stopEpoch = sessionEpoch
+
+        await acquireBackendLock()
+        defer { releaseBackendLock() }
+
+        // If a brand-new `teleport(to:)` started after `stop()`, skip clearing so we never wipe out the new spoof.
+        guard sessionEpoch == stopEpoch else {
+            return .success(())
+        }
+
         guard await backend.isSessionActive() else {
             return .success(())
         }
 
-        // Ensure another teleport didn't start while awaiting `isSessionActive()`.
         guard sessionEpoch == stopEpoch else {
             return .success(())
         }
 
         let clearResult = await backend.clear()
 
-        // Only maintain `.idle` invariants if no new teleport started during `clear()`.
+        // Maintain `.idle` invariants if no new teleport started during `clear()`.
         if sessionEpoch == stopEpoch {
             state = .idle
             targetCoordinate = nil
@@ -278,7 +304,7 @@ public actor FixedTeleportController {
     public func keepAliveResend(
         overrideCoordinate: GeoCoordinate? = nil
     ) async -> Result<GeoCoordinate, LocationBackendError> {
-        guard state != .idle else {
+        guard state != .idle && state != .connecting else {
             return .failure(.notActive)
         }
         guard let anchor = targetCoordinate ?? activeCoordinate else {
@@ -315,35 +341,26 @@ public actor FixedTeleportController {
             }
         }
 
-        // Initial immediate keep-alive attempt.
-        let firstResult = await backend.set(
+        // Initial immediate keep-alive attempt (serialized with backend operations).
+        let firstOutcome = await sendSerializedKeepAlive(
             coordinate: initialCoord,
-            pairingPath: configuration.pairingPath,
-            deviceIP: configuration.deviceIP
+            expectedEpoch: myEpoch,
+            expectedRevision: myRevision
         )
-
-        if myEpoch != sessionEpoch || Task.isCancelled {
-            if case .success = firstResult {
-                await cleanupLateSuccessIfIdle()
-            }
-            return .failure(.notActive)
-        }
-        if myRevision != targetRevision {
-            return .success(activeCoordinate ?? targetCoordinate ?? initialCoord)
-        }
-
         var lastFailure: LocationBackendError
-        switch firstResult {
-        case .success:
-            activeCoordinate = initialCoord
-            state = .spoofing
-            lastError = nil
-            return .success(initialCoord)
-        case .failure(let error):
+        switch firstOutcome {
+        case .succeeded(let sent):
+            return .success(sent)
+        case .superseded:
+            return .success(activeCoordinate ?? targetCoordinate ?? initialCoord)
+        case .aborted:
+            return .failure(.notActive)
+        case .failed(let error):
             lastFailure = error
         }
 
         // Bounded exponential backoff retry loop (e.g. 1s, 2s, 4s).
+        // Note: backend lock is NOT held while sleeping so `stop()` and `teleport()` execute immediately.
         let backoffs = configuration.retryBackoffSeconds
         for (index, delay) in backoffs.enumerated() {
             let attempt = index + 1
@@ -353,6 +370,10 @@ public actor FixedTeleportController {
             do {
                 try await sleep(delay)
             } catch {
+                // Task cancellation (e.g. switching to a route or stopping keep-alive timer) must NOT falsely drop the session.
+                if error is CancellationError || Task.isCancelled {
+                    return .failure(.notActive)
+                }
                 if myEpoch == sessionEpoch && myRevision == targetRevision {
                     lastError = lastFailure
                     state = .dropped(reason: lastFailure.localizedDescription)
@@ -368,30 +389,19 @@ public actor FixedTeleportController {
             }
 
             let retryCoord = overrideCoordinate ?? targetCoordinate ?? activeCoordinate ?? initialCoord
-            let cfg = configuration
-            let retryResult = await backend.set(
+            let retryOutcome = await sendSerializedKeepAlive(
                 coordinate: retryCoord,
-                pairingPath: cfg.pairingPath,
-                deviceIP: cfg.deviceIP
+                expectedEpoch: myEpoch,
+                expectedRevision: myRevision
             )
-
-            if myEpoch != sessionEpoch || Task.isCancelled {
-                if case .success = retryResult {
-                    await cleanupLateSuccessIfIdle()
-                }
-                return .failure(.notActive)
-            }
-            if myRevision != targetRevision {
+            switch retryOutcome {
+            case .succeeded(let sent):
+                return .success(sent)
+            case .superseded:
                 return .success(activeCoordinate ?? targetCoordinate ?? retryCoord)
-            }
-
-            switch retryResult {
-            case .success:
-                activeCoordinate = retryCoord
-                state = .spoofing
-                lastError = nil
-                return .success(retryCoord)
-            case .failure(let error):
+            case .aborted:
+                return .failure(.notActive)
+            case .failed(let error):
                 lastFailure = error
             }
         }
@@ -400,20 +410,79 @@ public actor FixedTeleportController {
         guard myEpoch == sessionEpoch else {
             return .failure(.notActive)
         }
+        if myRevision != targetRevision {
+            return .success(activeCoordinate ?? targetCoordinate ?? initialCoord)
+        }
         lastError = lastFailure
         state = .dropped(reason: lastFailure.localizedDescription)
         return .failure(lastFailure)
     }
 
-    // MARK: - Helpers
+    // MARK: - Serialized Backend Helpers
 
-    /// If a stale in-flight `backend.set` succeeded AFTER `stop()` returned the controller to `.idle`,
-    /// best-effort clear the backend so the device is not left silently spoofed.
-    private func cleanupLateSuccessIfIdle() async {
-        guard state == .idle else { return }
-        let idleEpoch = sessionEpoch
-        guard await backend.isSessionActive() else { return }
-        guard state == .idle && sessionEpoch == idleEpoch else { return }
-        _ = await backend.clear()
+    private enum KeepAliveAttemptOutcome {
+        case succeeded(GeoCoordinate)
+        case superseded
+        case aborted
+        case failed(LocationBackendError)
+    }
+
+    private func sendSerializedKeepAlive(
+        coordinate: GeoCoordinate,
+        expectedEpoch: UInt64,
+        expectedRevision: UInt64
+    ) async -> KeepAliveAttemptOutcome {
+        await acquireBackendLock()
+        defer { releaseBackendLock() }
+
+        guard expectedEpoch == sessionEpoch, !Task.isCancelled else {
+            return .aborted
+        }
+        if expectedRevision != targetRevision {
+            return .superseded
+        }
+
+        let cfg = configuration
+        let result = await backend.set(
+            coordinate: coordinate,
+            pairingPath: cfg.pairingPath,
+            deviceIP: cfg.deviceIP
+        )
+
+        guard expectedEpoch == sessionEpoch, !Task.isCancelled else {
+            return .aborted
+        }
+        if expectedRevision != targetRevision {
+            return .superseded
+        }
+
+        switch result {
+        case .success:
+            activeCoordinate = coordinate
+            state = .spoofing
+            lastError = nil
+            return .succeeded(coordinate)
+        case .failure(let error):
+            return .failed(error)
+        }
+    }
+
+    private func acquireBackendLock() async {
+        if !isBackendBusy {
+            isBackendBusy = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            backendWaiters.append(continuation)
+        }
+    }
+
+    private func releaseBackendLock() {
+        if !backendWaiters.isEmpty {
+            let next = backendWaiters.removeFirst()
+            next.resume()
+        } else {
+            isBackendBusy = false
+        }
     }
 }

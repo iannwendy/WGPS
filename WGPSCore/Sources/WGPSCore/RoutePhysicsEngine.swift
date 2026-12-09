@@ -210,7 +210,7 @@ public struct RoutePhysicsEngine: Sendable {
         }
 
         let clampedTotalDt = min(rawDt, Self.maxTickDeltaSeconds)
-        if clampedTotalDt <= 0.5 {
+        if clampedTotalDt <= Self.maxSubStepSeconds {
             stepSingle(dt: clampedTotalDt)
         } else {
             var remaining = clampedTotalDt
@@ -264,7 +264,10 @@ public struct RoutePhysicsEngine: Sendable {
         self.speedOverrideMPS = Self.sanitizeSpeedOverride(speedOverrideMPS, for: newMode)
 
         // Clear any active red-light timer and mark events already behind us as visited.
-        pausedRedLight = nil
+        if pausedRedLight != nil {
+            pausedRedLight = nil
+            activeEventId = nil
+        }
         for event in route.events where event.distance <= distanceTraveled {
             passedEventIds.insert(event.id)
         }
@@ -273,6 +276,8 @@ public struct RoutePhysicsEngine: Sendable {
 
         if phase != .paused && phase != .arrived {
             phase = .cruising
+            activeEventId = nil
+        } else {
             activeEventId = nil
         }
     }
@@ -294,7 +299,9 @@ public struct RoutePhysicsEngine: Sendable {
             pausedRedLight = nil
             stopDecisions = stopDecisions.filter { passedEventIds.contains($0.key) }
         }
-        if !sanitized.movingDriftEnabled && phase != .arrived && phase != .paused {
+        let isStationary = (phase == .arrived || phase == .paused || phase.isStoppedAtLight)
+        if (isStationary && (!sanitized.stationaryDriftEnabled || sanitized.stationaryDriftMaxMeters <= 0.0))
+            || (!isStationary && !sanitized.movingDriftEnabled) {
             drift.reset()
             currentDriftedCoordinate = currentRawCoordinate
         }
@@ -404,8 +411,8 @@ public struct RoutePhysicsEngine: Sendable {
             let vCorner = cornerSpeed(for: event, cruiseSpeed: vCruise)
 
             if stopDecisions[event.id] == true {
-                // Stop line arrival condition: `r <= 1.5m` OR (`v <= 0.6 m/s && r <= 5.0m`).
-                if remainingToEvent <= 1.5 || (speedMPS <= 0.6 && remainingToEvent <= 5.0) {
+                // Stop line arrival condition: `r <= 1.5m` OR (`v <= 0.6 m/s && r <= 5.0m` while actively braking for junction).
+                if remainingToEvent <= 1.5 || (speedMPS <= 0.6 && remainingToEvent <= 5.0 && phase == .slowingForJunction) {
                     enterRedLight(for: event, cornerSpeed: vCorner)
                     updatePose(dt: dt, stationary: true)
                     return
@@ -494,6 +501,9 @@ public struct RoutePhysicsEngine: Sendable {
                 distanceTraveled = distanceTraveled.truncatingRemainder(dividingBy: route.totalDistance)
                 passedEventIds.removeAll()
                 stopDecisions.removeAll()
+                for event in route.events where event.distance < distanceTraveled {
+                    passedEventIds.insert(event.id)
+                }
                 postJunctionExitUntilDistance = 0.0
                 activeEventId = nil
                 phase = .cruising

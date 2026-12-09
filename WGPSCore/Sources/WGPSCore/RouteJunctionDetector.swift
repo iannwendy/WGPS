@@ -125,28 +125,15 @@ public enum RouteJunctionDetector {
     /// Margin (meters) from route start and end where route-step start/arrive instructions are skipped.
     public static let endpointExclusionMeters: Double = 15.0
 
-    private static let junctionKeywords: [String] = [
-        "turn",
-        "left",
-        "right",
-        "roundabout",
-        "rotary",
-        "traffic circle",
-        "intersection",
-        "junction",
-        "merge",
-        "exit",
-        "ramp",
-        "u-turn",
-        "uturn",
-        "keep left",
-        "keep right",
-        "fork",
-        "cross",
-        "traffic light",
-        "signal",
-        "stop sign",
-    ]
+    /// Word-bounded pattern matching navigation turn/intersection keywords without matching street names
+    /// like "Wright St", "Turnberry Ln", or "Crossroad Ave".
+    private static let junctionKeywordPattern =
+        #"\b(?:turn|left|right|roundabout|rotary|traffic\s+circle|intersection|junction|merge|exit|ramp|u-?turn|keep\s+left|keep\s+right|fork|cross|traffic\s+light|signal|stop\s+sign)\b"#
+
+    /// Word-bounded pattern matching start/arrival instructions (including Apple MapKit's
+    /// "The destination is on your right" and "Arrive at destination on the left").
+    private static let arrivalInstructionPattern =
+        #"\b(?:arrive|arrives|arriving|arrival|destination)\b"#
 
     private struct Candidate {
         var distance: Double
@@ -418,15 +405,18 @@ public enum RouteJunctionDetector {
 
     private static func containsJunctionKeyword(_ lowercasedInstructions: String) -> Bool {
         guard !lowercasedInstructions.isEmpty else { return false }
-        return junctionKeywords.contains { lowercasedInstructions.contains($0) }
+        return lowercasedInstructions.range(
+            of: junctionKeywordPattern,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
     }
 
     private static func isPureStartOrArrivalInstruction(_ lowercased: String) -> Bool {
-        if lowercased.isEmpty { return false }
-        if lowercased.contains("arrive") || lowercased.contains("destination") {
-            return !containsJunctionKeyword(lowercased)
-        }
-        return false
+        guard !lowercased.isEmpty else { return false }
+        return lowercased.range(
+            of: arrivalInstructionPattern,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
     }
 
     private static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
