@@ -1,8 +1,10 @@
+import NetworkExtension
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-/// First-run walkthrough: welcome → pairing → LocalDevVPN → map.
-/// Skipped when `SetupGate.isComplete` (see `LocusApp`).
+/// First-run walkthrough: Welcome → iOS 27 On-Device Pairing (or RPPairing import) → LocalDevVPN → Map.
+/// Skipped when `SetupGate.isComplete` (see `WGPSApp`).
 struct SetupFlowView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var session: SpoofSession
@@ -12,7 +14,9 @@ struct SetupFlowView: View {
     @State private var step: Step
     @State private var appear = false
     @State private var showImporter = false
+    @State private var showManualFallback = false
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
+    @State private var tunnelConnected = LocalDevVPN.isConnected
     @Environment(\.scenePhase) private var scenePhase
 
     enum Step: Int, CaseIterable {
@@ -62,18 +66,21 @@ struct SetupFlowView: View {
         .preferredColorScheme(.dark)
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: step)
         .onAppear {
-            withAnimation(.easeOut(duration: 0.7)) { appear = true }
-            localDevVPNInstalled = LocalDevVPN.isInstalled
+            withAnimation(.easeOut(duration: 0.65)) { appear = true }
+            refreshVPNState()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                localDevVPNInstalled = LocalDevVPN.isInstalled
+                refreshVPNState()
             }
         }
         .onChange(of: step) { _, newStep in
             if newStep == .vpn {
-                localDevVPNInstalled = LocalDevVPN.isInstalled
+                refreshVPNState()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+            refreshVPNState()
         }
         .onChange(of: pairing.hasPairingFile) { _, hasFile in
             if hasFile, step == .welcome || step == .pairing {
@@ -89,44 +96,49 @@ struct SetupFlowView: View {
                         try pairing.importPairing(from: url)
                         withAnimation { step = .vpn }
                     } catch {
-                        session.lastError = error.localizedDescription
+                        session.lastErrorMessage = error.localizedDescription
                     }
                 },
                 onCancel: { showImporter = false }
             )
             .ignoresSafeArea()
         }
-        .alert("Locus", isPresented: Binding(
-            get: { session.lastError != nil },
-            set: { if !$0 { session.lastError = nil } }
+        .alert("WGPS", isPresented: Binding(
+            get: { session.lastErrorMessage != nil },
+            set: { if !$0 { session.dismissError() } }
         )) {
-            Button("OK", role: .cancel) { session.lastError = nil }
+            Button("OK", role: .cancel) { session.dismissError() }
         } message: {
-            Text(session.lastError ?? "")
+            Text(session.lastErrorMessage ?? "")
         }
     }
 
-    // MARK: - Chrome
+    private func refreshVPNState() {
+        localDevVPNInstalled = LocalDevVPN.isInstalled
+        tunnelConnected = LocalDevVPN.isConnected
+        session.refreshVPNStatus()
+    }
+
+    // MARK: - Atmosphere Chrome
 
     private var background: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            WGPSTheme.background.ignoresSafeArea()
 
-            // Soft map-adjacent atmosphere (no flat fill).
             RadialGradient(
                 colors: [
-                    LocusTheme.accent.opacity(0.22),
+                    WGPSTheme.mint.opacity(0.20),
                     Color.clear
                 ],
                 center: .topTrailing,
-                startRadius: 40,
+                startRadius: 30,
                 endRadius: 420
             )
             .ignoresSafeArea()
 
             RadialGradient(
                 colors: [
-                    Color(red: 0.12, green: 0.18, blue: 0.28).opacity(0.9),
+                    Color(red: 0.05, green: 0.16, blue: 0.14).opacity(0.85),
                     Color.clear
                 ],
                 center: .bottomLeading,
@@ -135,7 +147,6 @@ struct SetupFlowView: View {
             )
             .ignoresSafeArea()
 
-            // Subtle grid suggestion of a map without competing with copy.
             GeometryReader { geo in
                 Path { path in
                     let spacing: CGFloat = 44
@@ -148,7 +159,7 @@ struct SetupFlowView: View {
                         path.addLine(to: CGPoint(x: geo.size.width, y: y))
                     }
                 }
-                .stroke(Color.white.opacity(0.04), lineWidth: 1)
+                .stroke(Color.white.opacity(0.035), lineWidth: 1)
             }
             .ignoresSafeArea()
         }
@@ -158,7 +169,7 @@ struct SetupFlowView: View {
         HStack(spacing: 8) {
             ForEach(Step.allCases, id: \.rawValue) { s in
                 Capsule()
-                    .fill(s.rawValue <= step.rawValue ? LocusTheme.accent : Color.white.opacity(0.12))
+                    .fill(s.rawValue <= step.rawValue ? WGPSTheme.mint : Color.white.opacity(0.12))
                     .frame(height: 3)
                     .frame(maxWidth: .infinity)
             }
@@ -173,20 +184,27 @@ struct SetupFlowView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
 
-            VStack(spacing: 20) {
-                Image(systemName: "location.north.circle.fill")
-                    .font(.system(size: 64, weight: .light))
-                    .foregroundStyle(LocusTheme.accent)
-                    .symbolEffect(.pulse, options: .repeating.speed(0.4), isActive: appear)
-                    .opacity(appear ? 1 : 0)
-                    .scaleEffect(appear ? 1 : 0.85)
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .fill(WGPSTheme.mint.opacity(0.14))
+                        .frame(width: 108, height: 108)
+                    Image(systemName: "location.north.circle.fill")
+                        .font(.system(size: 64, weight: .light))
+                        .foregroundStyle(WGPSTheme.mint)
+                        .symbolEffect(.pulse, options: .repeating.speed(0.45), isActive: appear)
+                }
+                .opacity(appear ? 1 : 0)
+                .scaleEffect(appear ? 1 : 0.85)
 
                 VStack(spacing: 10) {
-                    Text("Locus")
+                    Text("WGPS")
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .tracking(-0.5)
 
-                    Text("Teleport your location.\nNo computer required.")
+                    Text(supportsOnDevicePairing
+                         ? "Realistic GPS teleport & road driving.\nZero computer required on iOS 27."
+                         : "Realistic GPS teleport & road driving.\nFully on-device over LocalDevVPN.")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -194,17 +212,27 @@ struct SetupFlowView: View {
                 }
                 .opacity(appear ? 1 : 0)
                 .offset(y: appear ? 0 : 12)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    featurePill("scope", "Pin-accurate teleport & seamless moves")
+                    featurePill("car.fill", "Road-snapped routes with realistic braking & stops")
+                    featurePill("lock.shield.fill", "100% private & on-device — no accounts")
+                }
+                .padding(16)
+                .wgpsGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .opacity(appear ? 1 : 0)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
 
             Spacer()
 
             VStack(spacing: 14) {
-                Text("A short setup — about two minutes.")
+                Text("Quick one-time setup — takes under two minutes.")
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
 
                 primaryButton("Get started") {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     SetupGate.markInProgress()
                     withAnimation { step = .pairing }
                 }
@@ -215,51 +243,109 @@ struct SetupFlowView: View {
         }
     }
 
+    private func featurePill(_ icon: String, _ title: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(WGPSTheme.mint)
+                .frame(width: 24)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 0)
+        }
+    }
+
     // MARK: - Pairing
 
     private var pairingPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Connect this iPhone")
+                Text("Pair this iPhone")
                     .font(.title.weight(.bold))
                 Text(supportsOnDevicePairing
-                     ? "Locus needs a one-time pairing so it can set your location. You’ll confirm a short code in Settings."
-                     : "Import a pairing file from your computer — Locus uses it to set your location securely on this device.")
+                     ? "WGPS needs a one-time Developer Mode pairing to simulate GPS on-device. You’ll confirm a 6-digit PIN in Settings."
+                     : "Import an RPPairing file from idevice_pair so WGPS can simulate GPS securely on this iPhone.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 28)
-            .padding(.bottom, 16)
+            .padding(.top, 24)
+            .padding(.bottom, 12)
 
             if supportsOnDevicePairing {
                 PairOnDeviceView(mode: .embedded) {
                     withAnimation { step = .vpn }
                 }
                 .environmentObject(pairing)
+
+                // Subtle secondary fallback for users who already have an RPPairing file.
+                VStack(spacing: 10) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showManualFallback.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Already have an RPPairing file? Import or Paste")
+                                .font(.footnote.weight(.medium))
+                            Image(systemName: showManualFallback ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+
+                    if showManualFallback {
+                        HStack(spacing: 10) {
+                            Button {
+                                showImporter = true
+                            } label: {
+                                Label("Import file", systemImage: "doc.badge.plus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .wgpsGlass(.interactive, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                pastePairingFromClipboard()
+                            } label: {
+                                Label("Paste plist", systemImage: "doc.on.clipboard")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .wgpsGlass(.interactive, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
             } else {
                 importPairingCard
                     .padding(.horizontal, 24)
                 Spacer()
                 VStack(spacing: 12) {
-                    primaryButton("Import pairing file") {
+                    primaryButton("Import RPPairing file") {
                         showImporter = true
                     }
                     Button {
-                        do {
-                            try pairing.importPairingFromClipboard()
-                            withAnimation { step = .vpn }
-                        } catch {
-                            session.lastError = error.localizedDescription
-                        }
+                        pastePairingFromClipboard()
                     } label: {
-                        Text("Paste from clipboard")
+                        Text("Paste RPPairing from clipboard")
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)
-                            .locusGlass(.interactive, in: Capsule())
+                            .wgpsGlass(.interactive, in: Capsule())
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -270,24 +356,33 @@ struct SetupFlowView: View {
         }
     }
 
+    private func pastePairingFromClipboard() {
+        do {
+            try pairing.importPairingFromClipboard()
+            withAnimation { step = .vpn }
+        } catch {
+            session.lastErrorMessage = error.localizedDescription
+        }
+    }
+
     private var importPairingCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            stepRow(1, "On a Mac, run idevice_pair and create an RPPairing file.")
-            stepRow(2, "AirDrop / Share into Locus, or copy the plist text.")
-            stepRow(3, "Tap Import, or Paste from clipboard if the picker doesn’t work (LiveContainer).")
+            stepRow(1, "On a computer, run idevice_pair to generate an RPPairing file (not a USB lockdown plist).")
+            stepRow(2, "AirDrop or Share the RPPairing file into WGPS, or copy the plist text.")
+            stepRow(3, "Tap Import RPPairing file, or Paste from clipboard if using LiveContainer.")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .wgpsGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func stepRow(_ n: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(n)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.black)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(WGPSTheme.mintInk)
                 .frame(width: 22, height: 22)
-                .background(LocusTheme.accent, in: Circle())
+                .background(WGPSTheme.mint, in: Circle())
             Text(text)
                 .font(.subheadline)
                 .foregroundStyle(.primary)
@@ -301,18 +396,27 @@ struct SetupFlowView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
 
-            VStack(spacing: 22) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(LocusTheme.accent)
+            VStack(spacing: 20) {
+                ZStack {
+                    Circle()
+                        .fill((tunnelConnected ? WGPSTheme.mint : WGPSTheme.amber).opacity(0.15))
+                        .frame(width: 92, height: 92)
+                    Image(systemName: tunnelConnected ? "checkmark.shield.fill" : "lock.shield.fill")
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(tunnelConnected ? WGPSTheme.mint : WGPSTheme.amber)
+                }
 
                 VStack(spacing: 10) {
-                    Text(localDevVPNInstalled ? "Connect LocalDevVPN" : "One more app")
+                    Text(tunnelConnected
+                         ? "Tunnel connected"
+                         : (localDevVPNInstalled ? "Connect LocalDevVPN" : "Install LocalDevVPN"))
                         .font(.title.weight(.bold))
 
-                    Text(localDevVPNInstalled
-                         ? "LocalDevVPN is installed. Open it to turn on the private tunnel Locus needs, then come back here."
-                         : "LocalDevVPN creates a private tunnel Locus uses to talk to your phone’s location system. Install it, turn it on, then you’re ready to teleport.")
+                    Text(tunnelConnected
+                         ? "LocalDevVPN is active on \(TunnelConfig.targetIP). You’re ready to open the map and start spoofing."
+                         : (localDevVPNInstalled
+                            ? "Open LocalDevVPN to start the loopback tunnel WGPS uses. It will bounce straight back to WGPS."
+                            : "LocalDevVPN creates the private loopback tunnel WGPS uses to talk to iOS location simulation. Install it from the App Store and turn it on."))
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -321,43 +425,61 @@ struct SetupFlowView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     if localDevVPNInstalled {
-                        tipRow(systemImage: "checkmark.circle.fill", title: "Installed", detail: "LocalDevVPN is on this iPhone.")
-                        tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Tap below to open it and start the tunnel. You’ll bounce back to Locus.")
+                        tipRow(
+                            systemImage: tunnelConnected ? "checkmark.circle.fill" : "power.circle.fill",
+                            tint: tunnelConnected ? WGPSTheme.mint : WGPSTheme.amber,
+                            title: tunnelConnected ? "LocalDevVPN Connected" : "LocalDevVPN Installed",
+                            detail: tunnelConnected
+                                ? "Loopback route to \(TunnelConfig.targetIP) is active."
+                                : "Tap below to enable the tunnel and automatically return to WGPS."
+                        )
                     } else {
-                        tipRow(systemImage: "arrow.down.app.fill", title: "Install", detail: "Get LocalDevVPN from the App Store.")
-                        tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Open it and turn the VPN on. Leave the default IP alone.")
+                        tipRow(
+                            systemImage: "arrow.down.app.fill",
+                            tint: WGPSTheme.mint,
+                            title: "Install LocalDevVPN",
+                            detail: "Free on the App Store. Turn it on using the default IP (\(TunnelConfig.defaultIP))."
+                        )
                     }
-                    tipRow(systemImage: "wifi", title: "First teleport on Wi‑Fi", detail: "Start your first teleport while on Wi‑Fi. After that, it can keep working on cellular.")
+                    tipRow(
+                        systemImage: "wifi",
+                        tint: WGPSTheme.mint,
+                        title: "Start first session on Wi‑Fi",
+                        detail: "Begin your first spoof on Wi‑Fi so iOS establishes the developer tunnel cleanly."
+                    )
                 }
                 .padding(18)
-                .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .wgpsGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .padding(.horizontal, 24)
 
             Spacer()
 
             VStack(spacing: 12) {
-                Button {
-                    if localDevVPNInstalled {
-                        LocalDevVPN.openInstalled()
-                    } else {
-                        LocalDevVPN.openAppStore()
+                if !tunnelConnected {
+                    Button {
+                        if localDevVPNInstalled {
+                            LocalDevVPN.openInstalled()
+                        } else {
+                            LocalDevVPN.openAppStore()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
+                            Text(localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .foregroundStyle(.primary)
+                        .wgpsGlass(.interactive, in: Capsule())
+                        .contentShape(Capsule())
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
-                        Text(localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN")
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(.primary)
-                    .locusGlass(.interactive, in: Capsule())
-                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
-                primaryButton("I’ve connected it — continue") {
+                primaryButton(tunnelConnected ? "Open WGPS Map" : "I’ve connected it — continue") {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     onFinished()
                 }
             }
@@ -366,11 +488,11 @@ struct SetupFlowView: View {
         }
     }
 
-    private func tipRow(systemImage: String, title: String, detail: String) -> some View {
+    private func tipRow(systemImage: String, tint: Color, title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(LocusTheme.accent)
+                .foregroundStyle(tint)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -389,10 +511,10 @@ struct SetupFlowView: View {
         Button(action: action) {
             Text(title)
                 .font(.headline)
-                .foregroundStyle(.black)
+                .foregroundStyle(WGPSTheme.mintInk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .background(Capsule().fill(LocusTheme.accent))
+                .background(Capsule().fill(WGPSTheme.mint))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -402,8 +524,8 @@ struct SetupFlowView: View {
 // MARK: - Gate
 
 enum SetupGate {
-    static let defaultsKey = "locus.setupComplete"
-    static let inProgressKey = "locus.setupInProgress"
+    static let defaultsKey = "wgps.setupComplete"
+    static let inProgressKey = "wgps.setupInProgress"
 
     static var isComplete: Bool {
         UserDefaults.standard.bool(forKey: defaultsKey)
@@ -423,7 +545,7 @@ enum SetupGate {
     }
 
     /// Already paired *during* this walkthrough → LocalDevVPN page.
-    /// Fresh install → welcome. Already-paired upgrades are handled in `LocusApp`.
+    /// Fresh install → welcome. Already-paired upgrades are handled in `WGPSApp`.
     static func initialStep(hasPairingFile: Bool) -> SetupFlowView.Step {
         if hasPairingFile, isInProgress { return .vpn }
         return .welcome

@@ -1,10 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct PairOnDeviceView: View {
     enum Mode {
         /// Settings sheet — Close toolbar, dismiss on Done.
         case sheet
-        /// First-run setup — no toolbar; calls `onFinished` after success.
+        /// First-run setup — embedded inside `SetupFlowView`; calls `onFinished` after success.
         case embedded
     }
 
@@ -13,6 +14,7 @@ struct PairOnDeviceView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var host = PairOnDeviceService()
+    @State private var copiedPIN = false
 
     var mode: Mode = .sheet
     var onFinished: (() -> Void)?
@@ -22,7 +24,7 @@ struct PairOnDeviceView: View {
             if mode == .sheet {
                 NavigationStack {
                     scrollContent
-                        .background(Color.black.ignoresSafeArea())
+                        .background(WGPSTheme.background.ignoresSafeArea())
                         .navigationTitle("Pair on this iPhone")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -41,6 +43,7 @@ struct PairOnDeviceView: View {
         .onChange(of: host.phase) { _, phase in
             if case .succeeded = phase {
                 pairing.refresh()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -52,14 +55,14 @@ struct PairOnDeviceView: View {
 
     private var scrollContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 if mode == .sheet {
                     header
                 } else {
                     embeddedIntro
                 }
 
-                steps
+                stepsCard
 
                 statusCard
 
@@ -75,61 +78,77 @@ struct PairOnDeviceView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("No computer needed")
-                .font(.title2.weight(.bold))
-            Text("Locus advertises a pairable host. iOS connects from Developer Mode, then Locus shows a 6-digit code for you to type.")
+            HStack(spacing: 8) {
+                Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                    .foregroundStyle(WGPSTheme.mint)
+                Text("Zero-computer iOS 27 pairing")
+                    .font(.title3.weight(.bold))
+            }
+            Text("WGPS advertises a local pairable host on this iPhone. Confirm the 6-digit PIN in Developer Mode to generate your RPPairing file directly on-device.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var embeddedIntro: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Follow these steps")
-                .font(.headline)
-            Text("Keep Locus open. You’ll leave briefly for Settings, then come back with a code.")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(WGPSTheme.mint)
+                Text("Zero-computer pairing")
+                    .font(.headline)
+            }
+            Text("Keep WGPS running in the background while you switch briefly to Settings to confirm the 6-digit PIN.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var steps: some View {
+    private var stepsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            step(1, "Tap Start pairing and allow Local Network + Location when asked.")
-            step(2, "Allow notifications — the code can appear as a banner over Settings.")
-            step(3, "Open Settings › Privacy & Security › Developer Mode › Pair with Locus → Pair.")
-            step(4, "Enter your unlock passcode first. On the next prompt, type Locus’s 6-digit code.")
+            stepRow(1, "Tap Start pairing and allow Local Network + Location if prompted.")
+            stepRow(2, "Allow notifications so the 6-digit PIN pops up as a banner over Settings.")
+            stepRow(3, "Open Settings › Privacy & Security › Developer Mode › Pair with Host → WGPS.")
+            stepRow(4, "Enter your iPhone unlock passcode first, then type WGPS’s 6-digit PIN on the next prompt.")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .wgpsGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func step(_ n: Int, _ text: String) -> some View {
+    private func stepRow(_ n: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(n)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.black)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(WGPSTheme.mintInk)
                 .frame(width: 22, height: 22)
-                .background(LocusTheme.accent, in: Circle())
+                .background(WGPSTheme.mint, in: Circle())
             Text(text)
                 .font(.subheadline)
                 .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var tipCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("If the code isn’t here yet", systemImage: "lightbulb.fill")
+            Label("Troubleshooting", systemImage: "lightbulb.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(LocusTheme.accentSecondary)
-            Text("Keep the app listening while you confirm in Developer Mode. Don’t force-quit. If “Pair with Locus” vanishes, stop/start pairing and reopen Developer Mode.")
+                .foregroundStyle(WGPSTheme.amber)
+            Text("Keep WGPS open while confirming in Developer Mode — do not force-quit. If “WGPS” disappears under Pair with Host, tap Close, reopen Pair on this iPhone, and restart pairing.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LocusTheme.accentSecondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(WGPSTheme.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(WGPSTheme.amber.opacity(0.28), lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -137,54 +156,88 @@ struct PairOnDeviceView: View {
         VStack(spacing: 14) {
             switch host.phase {
             case .idle:
-                Label("Ready when you are", systemImage: "antenna.radiowaves.left.and.right")
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.title2)
+                    .foregroundStyle(WGPSTheme.mint)
+                Text("Ready to advertise WGPS")
+                    .font(.subheadline.weight(.semibold))
+                Text("Tap Start pairing below, then switch to Settings › Developer Mode.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
             case .advertising:
                 ProgressView()
-                Text("Waiting for Settings…")
+                    .tint(WGPSTheme.mint)
+                Text("Advertising “WGPS” on this iPhone…")
                     .font(.headline)
-                Text("In Developer Mode tap Pair with Locus → Pair.")
+                Text("Open Settings › Privacy & Security › Developer Mode › Pair with Host → WGPS.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+
             case .deviceConnected:
                 ProgressView()
+                    .tint(WGPSTheme.mint)
                 Text("iPhone connected")
                     .font(.headline)
-                Text("Generating your 6-digit code…")
+                Text("Generating your 6-digit pairing PIN…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
             case .awaitingPIN(let pin):
-                Text("Enter this code in Settings")
+                Text("Enter this 6-digit PIN in Settings")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+
                 Text(pin)
-                    .font(.system(size: 48, weight: .bold, design: .rounded))
+                    .font(.system(size: 46, weight: .bold, design: .rounded))
                     .tracking(10)
                     .monospacedDigit()
-                    .foregroundStyle(LocusTheme.accent)
+                    .foregroundStyle(WGPSTheme.mint)
                     .textSelection(.enabled)
-                Text("Second prompt only — after your unlock passcode.")
+
+                Button {
+                    UIPasteboard.general.string = pin
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    copiedPIN = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copiedPIN = false
+                    }
+                } label: {
+                    Label(copiedPIN ? "PIN copied" : "Copy PIN", systemImage: copiedPIN ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(copiedPIN ? WGPSTheme.mint : .primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(WGPSTheme.controlFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Text("Enter on the second Settings prompt (after your device passcode).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+
             case .succeeded:
                 Image(systemName: "checkmark.seal.fill")
                     .font(.largeTitle)
-                    .foregroundStyle(LocusTheme.statusGood)
-                Text("Paired")
+                    .foregroundStyle(WGPSTheme.statusGood)
+                Text("Paired with WGPS")
                     .font(.title3.weight(.bold))
                 Text(mode == .embedded
-                     ? "Next we’ll set up LocalDevVPN."
-                     : "RPPairing file saved. Connect LocalDevVPN, then teleport.")
+                     ? "Your RPPairing file is saved securely. Next, connect LocalDevVPN."
+                     : "RPPairing file saved securely on this iPhone. Connect LocalDevVPN, then teleport.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.largeTitle)
-                    .foregroundStyle(LocusTheme.statusWarn)
-                Text("Pairing failed")
+                    .foregroundStyle(WGPSTheme.amber)
+                Text("Pairing did not finish")
                     .font(.title3.weight(.bold))
                 Text(message)
                     .font(.footnote)
@@ -193,8 +246,8 @@ struct PairOnDeviceView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(24)
-        .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(22)
+        .wgpsGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     @ViewBuilder
@@ -202,47 +255,70 @@ struct PairOnDeviceView: View {
         switch host.phase {
         case .idle, .failed:
             Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 host.acknowledgeFailure()
                 host.start(pairingStore: pairing)
             } label: {
                 Text(host.phase == .idle ? "Start pairing" : "Try again")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(WGPSTheme.mintInk)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Capsule().fill(LocusTheme.accent))
+                    .padding(.vertical, 15)
+                    .background(Capsule().fill(WGPSTheme.mint))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+
         case .succeeded:
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 if let onFinished {
                     onFinished()
                 } else {
                     dismiss()
                 }
             } label: {
-                Text(mode == .embedded ? "Continue" : "Done")
+                Text(mode == .embedded ? "Continue to LocalDevVPN" : "Done")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(WGPSTheme.mintInk)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Capsule().fill(LocusTheme.accent))
+                    .padding(.vertical, 15)
+                    .background(Capsule().fill(WGPSTheme.mint))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+
         case .advertising, .deviceConnected, .awaitingPIN:
-            Text({
-                switch host.phase {
-                case .awaitingPIN: return "Type the code above into the second Settings prompt."
-                case .deviceConnected: return "Connected — code coming next."
-                default: return "Waiting for iOS to connect… don’t force-quit Locus."
+            VStack(spacing: 10) {
+                Text(activeHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+
+                Button {
+                    host.resetToIdle()
+                } label: {
+                    Text("Cancel pairing")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(WGPSTheme.controlFill, in: Capsule())
                 }
-            }())
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var activeHint: String {
+        switch host.phase {
+        case .awaitingPIN:
+            return "Type the 6-digit PIN above into the second Settings prompt."
+        case .deviceConnected:
+            return "Connected — generating your 6-digit PIN…"
+        default:
+            return "Waiting for Settings to connect… keep WGPS running."
         }
     }
 }

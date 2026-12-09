@@ -1,7 +1,8 @@
 import MapKit
 import SwiftUI
+import UIKit
 
-/// Map pin with Liquid Glass “Remove Pin” menu and long-press drag.
+/// Dark-glass map drop pin with Remove popover and long-press drag repositioning.
 struct MapDropPin: View {
     var selected: Bool
     var isDragging: Bool
@@ -12,45 +13,57 @@ struct MapDropPin: View {
     var onDragEnded: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if selected && !isDragging {
                 Button(action: onRemove) {
                     Label("Remove Pin", systemImage: "trash.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(LocusTheme.danger)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(WGPSTheme.rose)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                 }
                 .buttonStyle(.plain)
-                .locusGlass(.regular, in: Capsule())
+                .wgpsGlass(.regular, in: Capsule())
                 .contentShape(Capsule())
                 .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
             }
 
-            Image(systemName: "mappin.circle.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, LocusTheme.accentSecondary)
-                .font(.system(size: isDragging ? 44 : 36))
-                .shadow(color: .black.opacity(0.35), radius: isDragging ? 8 : 4, y: 2)
-                .scaleEffect(isDragging ? 1.12 : 1)
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle()
+                        .fill(WGPSTheme.amber.opacity(0.24))
+                        .frame(width: isDragging ? 46 : 36, height: isDragging ? 46 : 36)
+
+                    Image(systemName: "mappin.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(WGPSTheme.mintInk, WGPSTheme.amber)
+                        .font(.system(size: isDragging ? 38 : 32))
+                        .shadow(color: .black.opacity(0.45), radius: isDragging ? 10 : 4, y: 2)
+                }
+                .offset(y: isDragging ? -10 : 0)
+
+                Circle()
+                    .fill(Color.black.opacity(0.45))
+                    .frame(width: isDragging ? 10 : 6, height: isDragging ? 5 : 3)
+            }
         }
-        // Keep the pin tip on the coordinate while the menu sits above.
         .padding(.bottom, 2)
         .contentShape(Rectangle())
         .onTapGesture {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onSelect()
         }
         .gesture(dragGesture)
         .animation(.spring(response: 0.28, dampingFraction: 0.78), value: selected)
         .animation(.easeOut(duration: 0.15), value: isDragging)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(selected ? "Selected pin" : "Map pin")
-        .accessibilityHint("Tap to show remove. Touch and hold to drag.")
+        .accessibilityLabel(selected ? "Selected pin" : "Target map pin")
+        .accessibilityHint("Tap to remove. Touch and hold to drag to a new location.")
     }
 
     private var dragGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+        LongPressGesture(minimumDuration: 0.32)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: GlobalCoordinateSpace.global))
             .onChanged { value in
                 switch value {
                 case .first(true):
