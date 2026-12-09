@@ -2,6 +2,9 @@ import CoreLocation
 import Foundation
 
 struct SavedPlace: Identifiable, Codable, Equatable {
+    static let favoritesKey = "wgps.favorites"
+    static let recentsKey = "wgps.recents"
+
     var id: String { "\(latitude),\(longitude)" }
     var name: String
     var latitude: Double

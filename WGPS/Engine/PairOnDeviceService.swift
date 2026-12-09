@@ -1,5 +1,7 @@
 import Foundation
+#if !targetEnvironment(simulator)
 import idevice
+#endif
 import UIKit
 import UserNotifications
 import CoreLocation
@@ -62,7 +64,7 @@ final class PairOnDeviceService: ObservableObject {
                 Self.runBlockingAccept(outputPath: outputPath, box: box)
             }
         }
-        worker?.name = "locus.pairable-host"
+        worker?.name = "wgps.pairable-host"
         worker?.qualityOfService = .userInitiated
         worker?.start()
     }
@@ -102,13 +104,13 @@ final class PairOnDeviceService: ObservableObject {
             minVer: minVer
         )
         phase = .advertising
-        NSLog("[Locus] listening on %u, Bonjour id=%@", port, serviceIdentifier)
+        NSLog("[WGPS] listening on %u, Bonjour id=%@", port, serviceIdentifier)
     }
 
     fileprivate func handleConnected() {
         phase = .deviceConnected
         Self.postPlainNotification(
-            title: "Locus connected",
+            title: "WGPS connected",
             body: "Generating pairing code…"
         )
     }
@@ -125,7 +127,7 @@ final class PairOnDeviceService: ObservableObject {
         phase = .succeeded
         teardown()
         Self.postPlainNotification(
-            title: "Locus paired",
+            title: "WGPS paired",
             body: "RPPairing is ready. Connect LocalDevVPN, then teleport."
         )
     }
@@ -146,7 +148,7 @@ final class PairOnDeviceService: ObservableObject {
         keepAlive.start()
         audioKeepAlive.start()
         guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "locus.pairable-host") { [weak self] in
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "wgps.pairable-host") { [weak self] in
             self?.endKeepAlive()
         }
     }
@@ -166,13 +168,13 @@ final class PairOnDeviceService: ObservableObject {
 
     private static func postPINNotification(_ pin: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Locus pairing code"
+        content.title = "WGPS pairing code"
         content.body = pin
         content.sound = .default
         if #available(iOS 15.0, *) {
             content.interruptionLevel = .timeSensitive
         }
-        let request = UNNotificationRequest(identifier: "locus.pairing.pin", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: "wgps.pairing.pin", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
@@ -181,12 +183,17 @@ final class PairOnDeviceService: ObservableObject {
         content.title = title
         content.body = body
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "locus.pairing.status.\(UUID().uuidString)", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: "wgps.pairing.status.\(UUID().uuidString)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
     private static func runBlockingAccept(outputPath: String, box: PairCallbackBox) {
-        let name = "Locus"
+        #if targetEnvironment(simulator)
+        DispatchQueue.main.async {
+            box.owner?.handleFailure("On-device pairing requires a physical iPhone running iOS 27 or later.")
+        }
+        #else
+        let name = "WGPS"
         let model = "Mac17,7"
 
         var outFile: OpaquePointer?
@@ -253,6 +260,7 @@ final class PairOnDeviceService: ObservableObject {
 
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outputPath)
         DispatchQueue.main.async { box.owner?.handleSuccess() }
+        #endif
     }
 }
 
@@ -282,6 +290,7 @@ final class PairCallbackBox: @unchecked Sendable {
     weak var owner: PairOnDeviceService?
 }
 
+#if !targetEnvironment(simulator)
 private func pinDisplayTrampoline(pin: UnsafePointer<CChar>?, context: UnsafeMutableRawPointer?) {
     guard let pin, let context else { return }
     let value = String(cString: pin)
@@ -304,13 +313,13 @@ private func listeningTrampoline(
     let values = (
         port,
         serviceIdentifier.map { String(cString: $0) } ?? "",
-        name.map { String(cString: $0) } ?? "Locus",
+        name.map { String(cString: $0) } ?? "WGPS",
         model.map { String(cString: $0) } ?? "Mac17,7",
         authTag.map { String(cString: $0) } ?? "",
         ver.map { String(cString: $0) } ?? "26",
         minVer.map { String(cString: $0) } ?? "17"
     )
-    // NetService must be touched on the main thread / runloop.
+    // NWListener publishing runs on the main actor.
     DispatchQueue.main.async {
         box.owner?.handleListening(
             port: values.0,
@@ -329,3 +338,4 @@ private func connectedTrampoline(context: UnsafeMutableRawPointer?) {
     let box = Unmanaged<PairCallbackBox>.fromOpaque(context).takeUnretainedValue()
     DispatchQueue.main.async { box.owner?.handleConnected() }
 }
+#endif

@@ -2,13 +2,13 @@
   "fill-specializations" : [
     {
       "value" : {
-        "solid" : "display-p3:0.88000,0.89000,0.91000,1.00000"
+        "solid" : "display-p3:0.01960,0.02745,0.02353,1.00000"
       }
     },
     {
       "appearance" : "dark",
       "value" : {
-        "solid" : "display-p3:0.02998,0.04497,0.04997,1.00000"
+        "solid" : "display-p3:0.01960,0.02745,0.02353,1.00000"
       }
     }
   ],
@@ -48,8 +48,8 @@
     {
       "layers" : [
         {
-          "image-name" : "Loci.svg",
-          "name" : "Two Places"
+          "image-name" : "Beacon.svg",
+          "name" : "WGPS Beacon"
         }
       ],
       "shadow" : {

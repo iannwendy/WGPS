@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
-/// Reliable pairing-file picker. SwiftUI `fileImporter` often shows `.plist` files
-/// that can’t be selected (especially inside sheets / on iOS 18–26).
+/// Reliable RPPairing file picker for WGPS. SwiftUI `fileImporter` often shows `.plist`
+/// files that can’t be selected (especially inside sheets / on iOS 18–27).
 struct PairingDocumentPicker: UIViewControllerRepresentable {
     var onPick: (URL) -> Void
     var onCancel: (() -> Void)?
