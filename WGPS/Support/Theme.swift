@@ -105,22 +105,3 @@ extension View {
         wgpsGlass(style, tint: tint, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
-
-// MARK: - Wave 2A Compatibility Shims
-// Preserved so untouched Feature views compile before @ui-ux migrates them to WGPSTheme / wgpsGlass.
-typealias LocusTheme = WGPSTheme
-typealias LocusGlassStyle = WGPSGlassStyle
-
-extension View {
-    func locusGlass<S: Shape>(
-        _ style: WGPSGlassStyle = .regular,
-        tint: Color? = nil,
-        in shape: S
-    ) -> some View {
-        wgpsGlass(style, tint: tint, in: shape)
-    }
-
-    func locusGlass(_ style: WGPSGlassStyle = .regular, tint: Color? = nil) -> some View {
-        wgpsGlass(style, tint: tint)
-    }
-}
