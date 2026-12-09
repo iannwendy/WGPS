@@ -109,6 +109,7 @@ final class SpoofSession: ObservableObject {
     private var didDropNotifyForCurrentSession: Bool = false
     private var isApplyingInternalRealismUpdate: Bool = false
     private var userCustomizedTrafficStops: Bool = false
+    private var isClearingBackend: Bool = false
 
     private var activeActionTask: Task<Void, Never>?
     private var routeTask: Task<Void, Never>?
@@ -154,8 +155,8 @@ final class SpoofSession: ObservableObject {
 
         backgroundKeepAlive.onLocationUpdate = { [weak self] coordinate in
             guard let self else { return }
-            // Never allow spoofed locations from `locationd` to overwrite `lastRealCoordinate`.
-            if self.connectionState == .idle && self.simulated == nil {
+            // Never allow spoofed or in-flight clearing fixes from `locationd` to overwrite `lastRealCoordinate`.
+            if self.connectionState == .idle && self.simulated == nil && !self.isClearingBackend {
                 self.lastRealCoordinate = coordinate
             }
         }
@@ -221,6 +222,7 @@ final class SpoofSession: ObservableObject {
         currentPairingPath = trimmedPairing
         lastErrorMessage = nil
         didDropNotifyForCurrentSession = false
+        isClearingBackend = false
 
         sessionEpoch &+= 1
         let myEpoch = sessionEpoch
@@ -271,6 +273,7 @@ final class SpoofSession: ObservableObject {
     func stop() {
         sessionEpoch &+= 1
         let stopEpoch = sessionEpoch
+        isClearingBackend = true
 
         activeActionTask?.cancel()
         activeActionTask = nil
@@ -295,6 +298,7 @@ final class SpoofSession: ObservableObject {
             guard let self else { return }
             let result = await self.controller.stop()
             guard self.sessionEpoch == stopEpoch else { return }
+            self.isClearingBackend = false
             self.connectionState = .idle
             self.simulated = nil
             if case .failure(let error) = result {
@@ -348,6 +352,7 @@ final class SpoofSession: ObservableObject {
         currentPairingPath = trimmedPairing
         lastErrorMessage = nil
         didDropNotifyForCurrentSession = false
+        isClearingBackend = false
 
         sessionEpoch &+= 1
         let myEpoch = sessionEpoch
@@ -410,6 +415,26 @@ final class SpoofSession: ObservableObject {
                 previousTickUptime = now
 
                 guard var activeEngine = self.physicsEngine else { break }
+
+                if activeEngine.phase == .paused {
+                    if self.keepAliveTask == nil {
+                        self.pendingStreamCoord = nil
+                        self.streamFlushTask?.cancel()
+                        self.streamFlushTask = nil
+                        self.stationaryDrift.reset()
+                        self.startStationaryKeepAlive(
+                            anchor: activeEngine.currentSnapshot.rawRoadCoordinate,
+                            epoch: myEpoch
+                        )
+                    }
+                    continue
+                }
+
+                if self.keepAliveTask != nil {
+                    self.keepAliveTask?.cancel()
+                    self.keepAliveTask = nil
+                }
+
                 let snapshot = activeEngine.tick(dt: dt)
                 self.physicsEngine = activeEngine
                 self.routeSnapshot = snapshot
@@ -436,22 +461,6 @@ final class SpoofSession: ObservableObject {
                     self.stationaryDrift.reset()
                     self.startStationaryKeepAlive(anchor: snapshot.rawRoadCoordinate, epoch: myEpoch)
                     break
-                }
-
-                if snapshot.phase == .paused {
-                    if self.keepAliveTask == nil {
-                        self.pendingStreamCoord = nil
-                        self.streamFlushTask?.cancel()
-                        self.streamFlushTask = nil
-                        self.stationaryDrift.reset()
-                        self.startStationaryKeepAlive(anchor: snapshot.rawRoadCoordinate, epoch: myEpoch)
-                    }
-                    continue
-                }
-
-                if self.keepAliveTask != nil {
-                    self.keepAliveTask?.cancel()
-                    self.keepAliveTask = nil
                 }
 
                 self.enqueueStreamCoordinate(
@@ -566,6 +575,7 @@ final class SpoofSession: ObservableObject {
         currentPairingPath = trimmedPairing
         lastErrorMessage = nil
         didDropNotifyForCurrentSession = false
+        isClearingBackend = false
 
         sessionEpoch &+= 1
         let myEpoch = sessionEpoch
@@ -895,8 +905,9 @@ final class SpoofSession: ObservableObject {
 
             // Attempt bounded exponential backoff reconnection via `keepAliveResend` before surfacing drop.
             if currentState.isDropped {
+                let recoveryCoordinate = self.pendingStreamCoord ?? coordinate
                 let recoveryResult = await runKeepAliveResendWithLiveStateSync(
-                    overrideCoordinate: coordinate,
+                    overrideCoordinate: recoveryCoordinate,
                     sessionEpoch: myEpoch
                 )
                 guard self.sessionEpoch == myEpoch else { return }
@@ -977,7 +988,11 @@ final class SpoofSession: ObservableObject {
 
         switch result {
         case .success(let applied):
-            simulated = applied.clCoordinate
+            // Avoid snapping `simulated` backwards when a moving route recovers after a brief hiccup.
+            let isActivelyMovingRoute = isRouteActive && !isRoutePaused && !isRouteArrived
+            if !isActivelyMovingRoute {
+                simulated = applied.clCoordinate
+            }
             lastErrorMessage = nil
             didDropNotifyForCurrentSession = false
 
@@ -988,6 +1003,10 @@ final class SpoofSession: ObservableObject {
             lastErrorMessage = error.localizedDescription
             if nextState.isDropped {
                 notifyDropIfNeeded(error.localizedDescription)
+                if isRouteActive && !isRoutePaused && !isRouteArrived {
+                    pauseRoute()
+                    pendingStreamCoord = nil
+                }
             }
         }
     }

@@ -53,6 +53,9 @@ enum RouteBuilder {
 
             let legStart = waypoints[legIndex]
             let legEnd = waypoints[legIndex + 1]
+            if legStart.geoCoordinate.distance(to: legEnd.geoCoordinate) < 1.0 {
+                continue
+            }
 
             let request = MKDirections.Request()
             request.source = MKMapItem(placemark: MKPlacemark(coordinate: legStart))
@@ -111,6 +114,10 @@ enum RouteBuilder {
             if route.expectedTravelTime.isFinite && route.expectedTravelTime > 0.0 {
                 totalExpectedTravelTime += route.expectedTravelTime
             }
+        }
+
+        guard mergedCoordinates.count >= 2 else {
+            throw RouteBuilderError.insufficientWaypoints
         }
 
         return SimulatedRoute.build(
