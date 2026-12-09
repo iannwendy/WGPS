@@ -3,6 +3,8 @@ options:
   bundleIdPrefix: com.iannwendy
   deploymentTarget:
     iOS: "18.0"
+  developmentLanguage: en
+  useBaseInternationalization: false
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 packages:

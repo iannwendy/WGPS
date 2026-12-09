@@ -1,0 +1,4 @@
+/* Mô tả quyền truy cập WGPS trong Info.plist (Tiếng Việt) */
+"NSLocationWhenInUseUsageDescription" = "WGPS dùng vị trí thật của bạn để định vị bản đồ và quay lại vị trí hiện tại sau khi giả lập.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "WGPS duy trì phiên vị trí nhẹ để giả lập GPS tiếp tục hoạt động ổn định trong nền.";
+"NSLocalNetworkUsageDescription" = "WGPS dùng mạng cục bộ để phát tín hiệu ghép đôi trực tiếp trên iOS 27 và kết nối tới đường hầm nhà phát triển (LocalDevVPN) nhằm giả lập GPS.";
