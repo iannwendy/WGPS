@@ -199,15 +199,18 @@ enum RouteBuilder {
                 cumulativeDistances: simulatedRoute.cumulativeDistances,
                 atDistance: simulatedRoute.totalDistance * 0.5
             ).coordinate
-            let sortableTime: TimeInterval = safeExpectedTime > 0.0
-                ? safeExpectedTime
-                : (simulatedRoute.totalDistance / max(0.5, mode.defaultSpeedMPS))
+            let sortableTime: TimeInterval
+            if mode == .drive && safeExpectedTime > 0.0 {
+                sortableTime = safeExpectedTime
+            } else {
+                sortableTime = simulatedRoute.totalDistance / max(0.5, mode.defaultSpeedMPS)
+            }
 
             candidates.append(
                 CandidateRoute(
                     route: simulatedRoute,
                     trimmedName: trimmedName,
-                    normalizedName: trimmedName.lowercased(),
+                    normalizedName: trimmedName.precomposedStringWithCanonicalMapping.lowercased(),
                     advisoryNotices: deduplicatedNotices(mkRoute.advisoryNotices),
                     midpoint: midpoint,
                     sortableTravelTime: sortableTime
@@ -319,11 +322,15 @@ enum RouteBuilder {
                 gapDistance = 0.0
             }
 
-            let legHints = extractStepHints(
+            let rawLegHints = extractStepHints(
                 from: mkRoute,
                 legCoordinates: extractedLegCoords,
                 accumulatedDistanceOffset: accumulatedDistanceOffset + gapDistance
             )
+            let isIntermediateLeg = legIndex < (waypoints.count - 2)
+            let legHints = isIntermediateLeg
+                ? rawLegHints.filter { ManeuverKind.infer(from: $0.instructions) != .arrive }
+                : rawLegHints
             stepHints.append(contentsOf: legHints)
 
             appendLegCoordinates(extractedLegCoords, into: &mergedCoordinates)
@@ -334,7 +341,8 @@ enum RouteBuilder {
             }
 
             let trimmedName = mkRoute.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedName.isEmpty && seenRoadNames.insert(trimmedName.lowercased()).inserted {
+            if !trimmedName.isEmpty
+                && seenRoadNames.insert(trimmedName.precomposedStringWithCanonicalMapping.lowercased()).inserted {
                 uniqueRoadNames.append(trimmedName)
             }
 
@@ -387,8 +395,19 @@ enum RouteBuilder {
     ) -> [RouteStepHint] {
         let legCumDist = PolylineMath.cumulativeDistances(for: legCoordinates)
         let legPolylineLength = legCumDist.last ?? 0.0
-        let distanceScale: Double = (mkRoute.distance > 1.0 && legPolylineLength > 1.0)
-            ? (legPolylineLength / mkRoute.distance)
+        let stepDistanceSum = mkRoute.steps.reduce(0.0) { partial, step in
+            (step.distance.isFinite && step.distance > 0.0) ? (partial + step.distance) : partial
+        }
+        let scaleDenominator: Double
+        if stepDistanceSum > 1.0 {
+            scaleDenominator = stepDistanceSum
+        } else if mkRoute.distance > 1.0 {
+            scaleDenominator = mkRoute.distance
+        } else {
+            scaleDenominator = 0.0
+        }
+        let distanceScale: Double = (scaleDenominator > 1.0 && legPolylineLength > 1.0)
+            ? (legPolylineLength / scaleDenominator)
             : 1.0
 
         var hints: [RouteStepHint] = []
@@ -432,7 +451,7 @@ enum RouteBuilder {
         for notice in rawNotices {
             let trimmed = notice.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if seen.insert(trimmed.lowercased()).inserted {
+            if seen.insert(trimmed.precomposedStringWithCanonicalMapping.lowercased()).inserted {
                 result.append(trimmed)
             }
         }
