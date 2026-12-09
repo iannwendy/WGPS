@@ -18,6 +18,10 @@ let package = Package(
             name: "WGPSCore",
             path: "Sources/WGPSCore"
         ),
+        .testTarget(
+            name: "WGPSCoreTests",
+            dependencies: ["WGPSCore"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
