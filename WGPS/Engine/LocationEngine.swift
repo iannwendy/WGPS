@@ -197,13 +197,10 @@ private final class NativeHandleBox: @unchecked Sendable {
         }
         defer { rp_pairing_file_free(pairingHandle) }
 
-        switch openTunnel(to: targetAddr, pairing: pairingHandle, deviceIP: deviceIP) {
-        case .success:
-            break
-        case .failure(let detail):
+        if let tunnelDetail = openTunnel(to: targetAddr, pairing: pairingHandle, deviceIP: deviceIP) {
             cleanup()
-            lastDiagnostic = detail
-            return .failure(.detailed(.tunnelCreate, detail: detail))
+            lastDiagnostic = tunnelDetail
+            return .failure(.detailed(.tunnelCreate, detail: tunnelDetail))
         }
 
         guard let liveAdapter = adapter, let liveHandshake = handshake else {
@@ -277,7 +274,7 @@ private final class NativeHandleBox: @unchecked Sendable {
         to target: in_addr,
         pairing: OpaquePointer,
         deviceIP: String
-    ) -> Result<Void, String> {
+    ) -> String? {
         var tried: Set<TunnelRoute> = []
         var failures: [String] = []
 
@@ -297,7 +294,7 @@ private final class NativeHandleBox: @unchecked Sendable {
         // 1. Fast path: cached working route, then standard defaults (pairing:49152, rsd:58783).
         for route in TunnelRoutePlanner.fastRoutes(lastGood: lastGoodRoute) {
             if attempt(route) {
-                return .success(())
+                return nil
             }
         }
 
@@ -312,7 +309,7 @@ private final class NativeHandleBox: @unchecked Sendable {
 
         for route in discoveredRoutes {
             if attempt(route) {
-                return .success(())
+                return nil
             }
         }
 
@@ -322,7 +319,7 @@ private final class NativeHandleBox: @unchecked Sendable {
         let attemptsSummary = failures.prefix(6).joined(separator: " | ")
         let fullSummary = "IP \(deviceIP) (\(discoverySummary)): \(attemptsSummary)"
         NSLog("[WGPS] All tunnel routes failed: %@", fullSummary)
-        return .failure(fullSummary)
+        return fullSummary
     }
 
     /// Attempts to establish a single `TunnelRoute` and stores `adapter`/`handshake` on success.
