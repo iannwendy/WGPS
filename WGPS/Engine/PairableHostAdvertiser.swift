@@ -46,10 +46,10 @@ final class PairableHostAdvertiser {
                 txtRecord: txt
             )
 
-            listener.stateUpdateHandler = { [weak self] state in
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
                 switch state {
                 case .ready:
-                    let p = listener.port?.rawValue ?? 0
+                    let p = listener?.port?.rawValue ?? 0
                     self?.publishedPort = p
                     NSLog("[WGPS] NWListener ready on port %u (relay → 127.0.0.1:%u)", p, port)
                 case .failed(let error):
