@@ -1,55 +1,105 @@
 import AVFoundation
 import Foundation
 
-/// Plays near-silent audio so iOS keeps Locus runnable (and able to accept
-/// TCP) while the user is in Settings › Developer Mode.
+/// Plays looped silent PCM audio under `.playback` + `.mixWithOthers` so iOS keeps WGPS
+/// runnable in the background during active spoofing, route simulation, and iOS 27 pairing
+/// without interrupting music or podcasts.
+@MainActor
 final class SilentAudioKeepAlive {
     private var player: AVAudioPlayer?
-    private var wasActive = false
+    private var interruptionObserver: NSObjectProtocol?
+    private(set) var isActive = false
+
+    deinit {
+        if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        player?.stop()
+    }
 
     func start() {
-        guard !wasActive else { return }
+        if isActive, let player, player.isPlaying {
+            return
+        }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, options: [.mixWithOthers])
             try session.setActive(true)
 
-            // 0.1s of near-silence, looped.
-            let url = try Self.writeSilentWAV()
-            let p = try AVAudioPlayer(contentsOf: url)
-            p.numberOfLoops = -1
-            p.volume = 0.01
-            p.prepareToPlay()
-            p.play()
-            player = p
-            wasActive = true
-            NSLog("[Locus] silent audio keep-alive started")
+            let url = try Self.ensureSilentWAV()
+            let audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer.numberOfLoops = -1
+            audioPlayer.volume = 0.01
+            audioPlayer.prepareToPlay()
+            audioPlayer.play()
+
+            player = audioPlayer
+            isActive = true
+            registerInterruptionObserverIfNeeded()
+            NSLog("[WGPS] silent audio keep-alive started")
         } catch {
-            NSLog("[Locus] silent audio keep-alive failed: %@", error.localizedDescription)
+            NSLog("[WGPS] silent audio keep-alive failed: %@", error.localizedDescription)
         }
     }
 
     func stop() {
+        if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            interruptionObserver = nil
+        }
+
+        let wasRunning = isActive || player != nil
         player?.stop()
         player = nil
-        wasActive = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        isActive = false
+
+        if wasRunning {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
-    private static func writeSilentWAV() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("locus-silence.wav")
-        if FileManager.default.fileExists(atPath: url.path) { return url }
+    private func registerInterruptionObserverIfNeeded() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType),
+                  type == .ended else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.resumeAfterInterruption()
+            }
+        }
+    }
+
+    private func resumeAfterInterruption() {
+        guard isActive else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, options: [.mixWithOthers])
+        try? session.setActive(true)
+        player?.play()
+    }
+
+    private static func ensureSilentWAV() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wgps-silence.wav")
+        if FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
 
         let sampleRate: Int = 8000
-        let durationSamples = sampleRate / 10 // 0.1s
+        let durationSamples = sampleRate / 10 // 0.1s mono 16-bit PCM silence
         var data = Data()
 
-        func appendUInt32(_ v: UInt32) {
-            var le = v.littleEndian
+        func appendUInt32(_ value: UInt32) {
+            var le = value.littleEndian
             withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
         }
-        func appendUInt16(_ v: UInt16) {
-            var le = v.littleEndian
+        func appendUInt16(_ value: UInt16) {
+            var le = value.littleEndian
             withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
         }
 
@@ -67,7 +117,7 @@ final class SilentAudioKeepAlive {
         appendUInt16(16)
         data.append(contentsOf: Array("data".utf8))
         appendUInt32(dataSize)
-        data.append(Data(count: Int(dataSize))) // zeros = silence
+        data.append(Data(count: Int(dataSize)))
 
         try data.write(to: url, options: .atomic)
         return url

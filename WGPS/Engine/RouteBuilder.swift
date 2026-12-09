@@ -1,106 +1,176 @@
 import CoreLocation
 import Foundation
 import MapKit
+import WGPSCore
 
-enum RouteBuilder {
-    static func roadRoute(
-        from start: CLLocationCoordinate2D,
-        to end: CLLocationCoordinate2D,
-        mode: TravelMode
-    ) async throws -> [CLLocationCoordinate2D] {
-        let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: start))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: end))
-        request.transportType = mode.mkTransportType
-        request.requestsAlternateRoutes = false
+enum RouteBuilderError: LocalizedError, Equatable {
+    case insufficientWaypoints
+    case invalidCoordinate
+    case noRouteFound(legIndex: Int)
 
-        let directions = MKDirections(request: request)
-        let response = try await directions.calculate()
-        guard let route = response.routes.first else {
-            throw NSError(domain: "Locus", code: 1, userInfo: [NSLocalizedDescriptionKey: "No route found"])
+    var errorDescription: String? {
+        switch self {
+        case .insufficientWaypoints:
+            return "Add at least a start and destination waypoint to build a route."
+        case .invalidCoordinate:
+            return "One or more route waypoints have invalid coordinates."
+        case .noRouteFound(let legIndex):
+            return "No road route could be found for leg \(legIndex + 1)."
         }
-        return sample(polyline: route.polyline, every: 12)
-    }
-
-    static func sample(polyline: MKPolyline, every meters: CLLocationDistance) -> [CLLocationCoordinate2D] {
-        var coords = [CLLocationCoordinate2D](repeating: .init(), count: polyline.pointCount)
-        polyline.getCoordinates(&coords, range: NSRange(location: 0, length: polyline.pointCount))
-        return sample(coordinates: coords, every: meters)
-    }
-
-    static func sample(coordinates: [CLLocationCoordinate2D], every meters: CLLocationDistance) -> [CLLocationCoordinate2D] {
-        guard coordinates.count > 1 else { return coordinates }
-        var sampled = [coordinates[0]]
-        for (a, b) in zip(coordinates, coordinates.dropFirst()) {
-            let dist = CLLocation(latitude: a.latitude, longitude: a.longitude)
-                .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
-            let steps = max(1, Int(ceil(dist / meters)))
-            for i in 1...steps {
-                let t = Double(i) / Double(steps)
-                sampled.append(CLLocationCoordinate2D(
-                    latitude: a.latitude + (b.latitude - a.latitude) * t,
-                    longitude: a.longitude + (b.longitude - a.longitude) * t
-                ))
-            }
-        }
-        return sampled
     }
 }
 
-enum GPXCodec {
-    static func parse(_ url: URL) throws -> [CLLocationCoordinate2D] {
+extension TravelMode {
+    var mkTransportType: MKDirectionsTransportType {
+        prefersAutomobileRouting ? .automobile : .walking
+    }
+}
+
+enum RouteBuilder {
+    /// Builds a road-snapped multi-stop `SimulatedRoute` by running sequential `MKDirections`
+    /// requests across adjacent waypoint pairs, merging polylines, accumulating step distance
+    /// offsets for junction detection, and delegating to `WGPSCore.SimulatedRoute.build(...)`.
+    static func buildRoadSnappedRoute(
+        waypoints: [CLLocationCoordinate2D],
+        mode: TravelMode
+    ) async throws -> SimulatedRoute {
+        guard waypoints.count >= 2 else {
+            throw RouteBuilderError.insufficientWaypoints
+        }
+
+        let geoWaypoints = waypoints.map(\.geoCoordinate)
+        guard geoWaypoints.allSatisfy(\.isValid) else {
+            throw RouteBuilderError.invalidCoordinate
+        }
+
+        var mergedCoordinates: [GeoCoordinate] = []
+        var stepHints: [RouteStepHint] = []
+        var accumulatedDistanceOffset: Double = 0.0
+        var totalExpectedTravelTime: TimeInterval = 0.0
+
+        for legIndex in 0..<(waypoints.count - 1) {
+            try Task.checkCancellation()
+
+            let legStart = waypoints[legIndex]
+            let legEnd = waypoints[legIndex + 1]
+
+            let request = MKDirections.Request()
+            request.source = MKMapItem(placemark: MKPlacemark(coordinate: legStart))
+            request.destination = MKMapItem(placemark: MKPlacemark(coordinate: legEnd))
+            request.transportType = mode.prefersAutomobileRouting ? .automobile : .walking
+            request.requestsAlternateRoutes = false
+
+            let directions = MKDirections(request: request)
+            let response = try await directions.calculate()
+            try Task.checkCancellation()
+
+            guard let route = response.routes.first else {
+                throw RouteBuilderError.noRouteFound(legIndex: legIndex)
+            }
+
+            let extractedLegCoords = extractCoordinates(from: route.polyline)
+            let legCoordinates = extractedLegCoords.count >= 2
+                ? extractedLegCoords
+                : [legStart.geoCoordinate, legEnd.geoCoordinate]
+
+            let legCumDist = PolylineMath.cumulativeDistances(for: legCoordinates)
+            let legPolylineLength = legCumDist.last ?? 0.0
+            let distanceScale: Double = (route.distance > 1.0 && legPolylineLength > 1.0)
+                ? (legPolylineLength / route.distance)
+                : 1.0
+
+            var legStepOffset: Double = 0.0
+            for step in route.steps {
+                let instructions = step.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                let scaledOffset = legStepOffset * distanceScale
+                let stepCoord = firstCoordinate(of: step.polyline)
+                    ?? PolylineMath.interpolate(
+                        along: legCoordinates,
+                        cumulativeDistances: legCumDist,
+                        atDistance: scaledOffset
+                    ).coordinate
+
+                if !instructions.isEmpty && stepCoord.isValid {
+                    stepHints.append(
+                        RouteStepHint(
+                            distanceFromStart: accumulatedDistanceOffset + scaledOffset,
+                            instructions: instructions,
+                            coordinate: stepCoord
+                        )
+                    )
+                }
+
+                if step.distance.isFinite && step.distance > 0.0 {
+                    legStepOffset += step.distance
+                }
+            }
+
+            appendLegCoordinates(legCoordinates, into: &mergedCoordinates)
+            accumulatedDistanceOffset = PolylineMath.totalDistance(of: mergedCoordinates)
+
+            if route.expectedTravelTime.isFinite && route.expectedTravelTime > 0.0 {
+                totalExpectedTravelTime += route.expectedTravelTime
+            }
+        }
+
+        return SimulatedRoute.build(
+            rawCoordinates: mergedCoordinates,
+            stepHints: stepHints,
+            expectedTravelTime: totalExpectedTravelTime
+        )
+    }
+
+    /// Builds a `SimulatedRoute` from custom coordinates (GPX tracks or user-drawn paths)
+    /// while still resampling and running polyline chord curvature curve/junction detection.
+    static func buildCustomRoute(
+        coordinates: [CLLocationCoordinate2D],
+        expectedTravelTime: TimeInterval = 0
+    ) -> SimulatedRoute {
+        let geoCoordinates = coordinates.map(\.geoCoordinate)
+        return SimulatedRoute.build(
+            rawCoordinates: geoCoordinates,
+            stepHints: [],
+            expectedTravelTime: expectedTravelTime
+        )
+    }
+
+    /// Parses a GPX file URL (handling security-scoped access) via `WGPSCore.GPXCodec`.
+    static func parseGPX(from url: URL) throws -> GPXTrack {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
-        let text = String(decoding: data, as: UTF8.self)
-        var coords: [CLLocationCoordinate2D] = []
-        let pattern = #"lat="([^"]+)"[^>]*lon="([^"]+)""#
-        let regex = try NSRegularExpression(pattern: pattern)
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        regex.enumerateMatches(in: text, range: range) { match, _, _ in
-            guard let match,
-                  let latR = Range(match.range(at: 1), in: text),
-                  let lonR = Range(match.range(at: 2), in: text),
-                  let lat = Double(text[latR]),
-                  let lon = Double(text[lonR]) else { return }
-            coords.append(CLLocationCoordinate2D(latitude: lat, longitude: lon))
-        }
-        // Also support lon before lat
-        if coords.isEmpty {
-            let alt = #"lon="([^"]+)"[^>]*lat="([^"]+)""#
-            let altRegex = try NSRegularExpression(pattern: alt)
-            altRegex.enumerateMatches(in: text, range: range) { match, _, _ in
-                guard let match,
-                      let lonR = Range(match.range(at: 1), in: text),
-                      let latR = Range(match.range(at: 2), in: text),
-                      let lon = Double(text[lonR]),
-                      let lat = Double(text[latR]) else { return }
-                coords.append(CLLocationCoordinate2D(latitude: lat, longitude: lon))
-            }
-        }
-        guard !coords.isEmpty else {
-            throw NSError(domain: "Locus", code: 2, userInfo: [NSLocalizedDescriptionKey: "No track points found in GPX"])
-        }
-        return coords
+        return try WGPSCore.GPXCodec.parse(data: data)
     }
 
-    static func export(_ coordinates: [CLLocationCoordinate2D], name: String = "Locus Route") -> String {
-        var body = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <gpx version="1.1" creator="Locus" xmlns="http://www.topografix.com/GPX/1/1">
-          <trk>
-            <name>\(name)</name>
-            <trkseg>
+    /// Exports a `SimulatedRoute` to a GPX 1.1 XML string via `WGPSCore.GPXCodec`.
+    static func exportGPX(route: SimulatedRoute, name: String = "WGPS Route") -> String {
+        WGPSCore.GPXCodec.export(route.coordinates, name: name)
+    }
 
-        """
-        for c in coordinates {
-            body += String(format: "      <trkpt lat=\"%.6f\" lon=\"%.6f\"></trkpt>\n", c.latitude, c.longitude)
+    // MARK: - Helpers
+
+    private static func extractCoordinates(from polyline: MKPolyline) -> [GeoCoordinate] {
+        let count = polyline.pointCount
+        guard count > 0 else { return [] }
+        var coords = [CLLocationCoordinate2D](repeating: CLLocationCoordinate2D(), count: count)
+        polyline.getCoordinates(&coords, range: NSRange(location: 0, length: count))
+        return coords.map(\.geoCoordinate).filter(\.isValid)
+    }
+
+    private static func firstCoordinate(of polyline: MKPolyline) -> GeoCoordinate? {
+        guard polyline.pointCount > 0 else { return nil }
+        var coord = CLLocationCoordinate2D()
+        polyline.getCoordinates(&coord, range: NSRange(location: 0, length: 1))
+        let geo = coord.geoCoordinate
+        return geo.isValid ? geo : nil
+    }
+
+    private static func appendLegCoordinates(_ leg: [GeoCoordinate], into merged: inout [GeoCoordinate]) {
+        guard !leg.isEmpty else { return }
+        if let lastMerged = merged.last, let firstLeg = leg.first, lastMerged.distance(to: firstLeg) < 1.0 {
+            merged.append(contentsOf: leg.dropFirst())
+        } else {
+            merged.append(contentsOf: leg)
         }
-        body += """
-            </trkseg>
-          </trk>
-        </gpx>
-        """
-        return body
     }
 }

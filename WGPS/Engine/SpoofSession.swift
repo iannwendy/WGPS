@@ -1,431 +1,1099 @@
+import Combine
 import CoreLocation
 import Foundation
-import MapKit
 import UIKit
 import UserNotifications
-
-enum TravelMode: String, CaseIterable, Identifiable {
-    case walk, run, cycle, drive
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .walk: return "Walk"
-        case .run: return "Run"
-        case .cycle: return "Cycle"
-        case .drive: return "Drive"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .walk: return "figure.walk"
-        case .run: return "figure.run"
-        case .cycle: return "bicycle"
-        case .drive: return "car.fill"
-        }
-    }
-
-    /// Base meters per second before natural variation.
-    var baseSpeed: CLLocationSpeed {
-        switch self {
-        case .walk: return 1.4
-        case .run: return 3.3
-        case .cycle: return 6.5
-        case .drive: return 13.4
-        }
-    }
-
-    var mkTransportType: MKDirectionsTransportType {
-        switch self {
-        case .walk, .run: return .walking
-        case .cycle, .drive: return .automobile
-        }
-    }
-}
-
-enum SpoofStatus: Equatable {
-    case idle
-    case connecting
-    case active
-    case reconnecting
-    case dropped(String)
-
-    var label: String {
-        switch self {
-        case .idle: return "Not Spoofing"
-        case .connecting: return "Starting…"
-        case .active: return "Spoofing"
-        case .reconnecting: return "Reconnecting…"
-        case .dropped: return "Interrupted"
-        }
-    }
-
-    var isDropped: Bool {
-        if case .dropped = self { return true }
-        return false
-    }
-}
+import WGPSCore
 
 @MainActor
 final class SpoofSession: ObservableObject {
-    @Published var status: SpoofStatus = .idle
-    @Published var pin: CLLocationCoordinate2D?
-    @Published var simulated: CLLocationCoordinate2D?
-    @Published var travelMode: TravelMode = .walk
-    @Published var mapStyleIndex: Int = 0
-    @Published var lastError: String?
-    @Published var isBusy = false
-    @Published var joystickActive = false
+    // MARK: - Persistence Keys
 
+    static let realismConfigKey = "wgps.realismConfig"
+    static let keepAliveAudioKey = "wgps.keepAliveAudio"
+
+    // MARK: - Published State
+
+    @Published var connectionState: SpoofConnectionState = .idle
+    @Published var simulated: CLLocationCoordinate2D?
+    @Published var simulatedHeading: Double = 0
+    @Published var lastRealCoordinate: CLLocationCoordinate2D?
+    @Published var travelMode: TravelMode = .drive
+    @Published var realism: RealismConfig {
+        didSet {
+            guard !isApplyingInternalRealismUpdate else { return }
+            let sanitized = realism.sanitized()
+            if sanitized != realism {
+                isApplyingInternalRealismUpdate = true
+                realism = sanitized
+                isApplyingInternalRealismUpdate = false
+            }
+            if sanitized.trafficStopsEnabled != oldValue.trafficStopsEnabled {
+                userCustomizedTrafficStops = true
+            }
+            Self.saveRealismConfig(sanitized)
+            if var engine = physicsEngine {
+                engine.updateRealism(sanitized)
+                physicsEngine = engine
+                routeSnapshot = engine.currentSnapshot
+            }
+        }
+    }
+    @Published var speedOverrideMPS: Double? = nil
+    @Published var keepAliveAudioEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(keepAliveAudioEnabled, forKey: Self.keepAliveAudioKey)
+            if isSpoofing || activeRoute != nil || isJoystickActive {
+                if keepAliveAudioEnabled {
+                    silentAudioKeepAlive.start()
+                } else {
+                    silentAudioKeepAlive.stop()
+                }
+            }
+        }
+    }
+    @Published var activeRoute: SimulatedRoute?
+    @Published var routeSnapshot: RouteSnapshot?
+    @Published var isJoystickActive: Bool = false
+    @Published var isVPNConnected: Bool = false
+    @Published var lastErrorMessage: String?
     @Published var favorites: [SavedPlace] = []
     @Published var recents: [SavedPlace] = []
+    @Published var savedRoutes: [SavedRoute] = []
 
-    private var resendTimer: Timer?
-    private var healthTimer: Timer?
-    private var joystickTimer: Timer?
-    private var routeTask: Task<Void, Never>?
-    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    private var joystickVector: CGVector = .zero
-    private let locationKeeper = BackgroundKeepAlive()
-
-    private let favoritesKey = "locus.favorites"
-    private let recentsKey = "locus.recents"
-
-    init() {
-        favorites = SavedPlace.load(key: favoritesKey)
-        recents = SavedPlace.load(key: recentsKey)
+    /// Compatibility bridge for legacy callers referencing `lastError`.
+    var lastError: String? {
+        get { lastErrorMessage }
+        set { lastErrorMessage = newValue }
     }
+
+    // MARK: - Computed Helpers
 
     var isSpoofing: Bool {
-        if case .active = status { return true }
-        if case .reconnecting = status { return true }
-        return false
+        connectionState.isSpoofingOrReconnecting && simulated != nil
     }
 
-    func teleport(to coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
-        guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
-            return
-        }
-        pin = coordinate
-        apply(coordinate, pairing: pairing, markRecent: true)
+    var isRouteActive: Bool {
+        activeRoute != nil && routeSnapshot != nil
     }
 
-    func stop(pairing: PairingStore) {
-        routeTask?.cancel()
-        routeTask = nil
-        stopJoystick()
-        stopResend()
-        stopHealth()
-        isBusy = true
-        let result = LocationEngine.clear()
-        isBusy = false
-        switch result {
-        case .success:
-            simulated = nil
-            status = .idle
-            endBackground()
-            // Keep location updates running so the map puck / locate button
-            // can return to the real GPS fix (not the leftover pin).
-            locationKeeper.start()
-        case .failure(let error):
-            lastError = error.localizedDescription
-            status = .dropped(error.localizedDescription)
-            postDropNotification(error.localizedDescription)
-        }
+    var isRoutePaused: Bool {
+        routeSnapshot?.phase == .paused
     }
 
-    /// Best-known real device coordinate (not the teleport pin).
-    var realCoordinate: CLLocationCoordinate2D? {
-        locationKeeper.lastKnownCoordinate
+    var isRouteArrived: Bool {
+        routeSnapshot?.phase == .arrived
     }
 
-    /// Start lightweight GPS updates for the map puck / locate button.
-    func startLocationUpdates() {
-        locationKeeper.start()
+    var effectiveAnchorCoordinate: CLLocationCoordinate2D? {
+        simulated ?? lastRealCoordinate
     }
 
-    func startJoystick(pairing: PairingStore) {
-        guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
-            return
+    // MARK: - Internals
+
+    private static let physicsTickNanoseconds: UInt64 = 250_000_000        // 4 Hz (0.25s)
+    private static let streamMinIntervalSeconds: TimeInterval = 0.5        // 2 Hz (0.5s) DVT throttle
+    private static let stationaryKeepAliveNanoseconds: UInt64 = 8_000_000_000 // 8s hold resend
+    private static let maxRecentsCount = 25
+    private static let maxSavedRoutesCount = 50
+    private static let favoriteMatchRadiusMeters: Double = 15.0
+
+    private let controller: FixedTeleportController
+    private let backgroundKeepAlive = BackgroundKeepAlive()
+    private let silentAudioKeepAlive = SilentAudioKeepAlive()
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var foregroundObserver: NSObjectProtocol?
+
+    private var sessionEpoch: UInt64 = 0
+    private var currentPairingPath: String = ""
+    private var didDropNotifyForCurrentSession: Bool = false
+    private var isApplyingInternalRealismUpdate: Bool = false
+    private var userCustomizedTrafficStops: Bool = false
+
+    private var activeActionTask: Task<Void, Never>?
+    private var routeTask: Task<Void, Never>?
+    private var joystickTask: Task<Void, Never>?
+    private var keepAliveTask: Task<Void, Never>?
+    private var streamFlushTask: Task<Void, Never>?
+
+    private var pendingStreamCoord: GeoCoordinate?
+    private var lastStreamDispatchUptime: TimeInterval = 0
+
+    private var physicsEngine: RoutePhysicsEngine?
+    private var stationaryDrift = GPSMicroDrift()
+
+    private var joystickDX: Double = 0
+    private var joystickDY: Double = 0
+
+    // MARK: - Initialization
+
+    convenience init() {
+        self.init(backend: LocationEngine.shared)
+    }
+
+    init(backend: any LocationBackend) {
+        let initialMode: TravelMode = .drive
+        let loadedRealism = Self.loadRealismConfig(defaultMode: initialMode)
+        let loadedAudioKeepAlive = UserDefaults.standard.object(forKey: Self.keepAliveAudioKey) as? Bool ?? true
+
+        self.controller = FixedTeleportController(
+            backend: backend,
+            configuration: FixedTeleportController.Configuration(
+                pairingPath: "",
+                deviceIP: TunnelConfig.targetIP
+            )
+        )
+        self.travelMode = initialMode
+        self.realism = loadedRealism
+        self.keepAliveAudioEnabled = loadedAudioKeepAlive
+        self.userCustomizedTrafficStops = (loadedRealism.trafficStopsEnabled != initialMode.defaultTrafficStopsEnabled)
+        self.favorites = SavedPlace.load(key: SavedPlace.favoritesKey)
+        self.recents = SavedPlace.load(key: SavedPlace.recentsKey)
+        self.savedRoutes = SavedRoute.load(key: SavedRoute.storageKey)
+        self.isVPNConnected = LocalDevVPN.isConnected
+
+        backgroundKeepAlive.onLocationUpdate = { [weak self] coordinate in
+            guard let self else { return }
+            // Never allow spoofed locations from `locationd` to overwrite `lastRealCoordinate`.
+            if self.connectionState == .idle && self.simulated == nil {
+                self.lastRealCoordinate = coordinate
+            }
         }
-        let start = simulated ?? pin ?? locationKeeper.lastKnownCoordinate
-        guard let start else {
-            lastError = "Drop a pin or teleport somewhere before using the joystick."
-            return
-        }
-        if simulated == nil {
-            apply(start, pairing: pairing, markRecent: false)
-        }
-        joystickActive = true
-        joystickTimer?.invalidate()
-        joystickTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tickJoystick(pairing: pairing)
+
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshVPNStatus()
             }
         }
     }
 
-    func updateJoystick(vector: CGVector) {
-        joystickVector = vector
+    deinit {
+        if let observer = foregroundObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
-    func stopJoystick() {
-        joystickActive = false
-        joystickVector = .zero
-        joystickTimer?.invalidate()
-        joystickTimer = nil
+    // MARK: - Location Updates & Diagnostics
+
+    /// Starts passive CoreLocation updates while idle so the map can show and anchor on the user's real fix.
+    func startLocationUpdates() {
+        backgroundKeepAlive.start()
+        refreshVPNStatus()
     }
 
-    func followRoute(_ coordinates: [CLLocationCoordinate2D], pairing: PairingStore) {
-        guard pairing.hasPairingFile, coordinates.count >= 2 else { return }
-        routeTask?.cancel()
-        stopJoystick()
-        let mode = travelMode
+    func refreshVPNStatus() {
+        isVPNConnected = LocalDevVPN.isConnected
+    }
+
+    func dismissError() {
+        lastErrorMessage = nil
+    }
+
+    // MARK: - Fixed Teleportation
+
+    /// Teleports (or moves seamlessly while already spoofing) to `coordinate` WITHOUT calling `clear()`,
+    /// cancels any active route/joystick, logs to `recents` only (never `favorites`), and starts 8s keep-alive.
+    func teleport(to coordinate: CLLocationCoordinate2D, name: String? = nil, pairingPath: String) {
+        let targetGeo = coordinate.geoCoordinate
+        guard targetGeo.isValid else {
+            lastErrorMessage = LocationBackendError.invalidCoordinate.localizedDescription
+            return
+        }
+        let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPairing.isEmpty else {
+            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            return
+        }
+
+        cancelMotionAndKeepAliveTasks()
+        activeRoute = nil
+        routeSnapshot = nil
+        physicsEngine = nil
+        isJoystickActive = false
+        joystickDX = 0
+        joystickDY = 0
+        stationaryDrift.reset()
+
+        currentPairingPath = trimmedPairing
+        lastErrorMessage = nil
+        didDropNotifyForCurrentSession = false
+
+        sessionEpoch &+= 1
+        let myEpoch = sessionEpoch
+
+        if connectionState == .idle || connectionState.isDropped {
+            connectionState = .connecting
+        }
+
+        activeActionTask?.cancel()
+        activeActionTask = Task { [weak self] in
+            guard let self else { return }
+            await self.controller.updateConfiguration(
+                FixedTeleportController.Configuration(
+                    pairingPath: trimmedPairing,
+                    deviceIP: TunnelConfig.targetIP
+                )
+            )
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let result = await self.controller.teleport(to: targetGeo)
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let nextState = await self.controller.state
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+            self.connectionState = nextState
+
+            switch result {
+            case .success(let applied):
+                self.simulated = applied.clCoordinate
+                self.lastErrorMessage = nil
+                self.didDropNotifyForCurrentSession = false
+                self.recordRecent(name: name, coordinate: coordinate)
+                self.beginBackgroundProtection()
+                self.startStationaryKeepAlive(anchor: targetGeo, epoch: myEpoch)
+
+            case .failure(let error):
+                self.lastErrorMessage = error.localizedDescription
+                if nextState.isDropped {
+                    self.notifyDropIfNeeded(error.localizedDescription)
+                } else if nextState == .idle {
+                    self.endBackgroundProtection()
+                }
+            }
+        }
+    }
+
+    /// Stops all active spoofing, routes, joystick, and keep-alive workers and ALWAYS transitions cleanly to `.idle`.
+    func stop() {
+        sessionEpoch &+= 1
+        let stopEpoch = sessionEpoch
+
+        activeActionTask?.cancel()
+        activeActionTask = nil
+        cancelMotionAndKeepAliveTasks()
+
+        physicsEngine = nil
+        activeRoute = nil
+        routeSnapshot = nil
+        isJoystickActive = false
+        joystickDX = 0
+        joystickDY = 0
+        stationaryDrift.reset()
+
+        endBackgroundProtection()
+
+        simulated = nil
+        simulatedHeading = 0
+        connectionState = .idle
+        didDropNotifyForCurrentSession = false
+
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.controller.stop()
+            guard self.sessionEpoch == stopEpoch else { return }
+            self.connectionState = .idle
+            self.simulated = nil
+            if case .failure(let error) = result {
+                // Report diagnostic message if clear failed, but never trap state in `.dropped`.
+                self.lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Road-Snapped Route Simulation
+
+    /// Starts simulating `route` using `RoutePhysicsEngine` at 4 Hz with 2 Hz coalesced DVT streaming.
+    /// On arrival, transitions cleanly to holding the final spoofed coordinate via stationary keep-alive.
+    func startRoute(_ route: SimulatedRoute, mode: TravelMode? = nil, pairingPath: String) {
+        guard route.coordinates.count >= 2 else {
+            lastErrorMessage = "Route must contain at least 2 points."
+            return
+        }
+        let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPairing.isEmpty else {
+            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            return
+        }
+
+        cancelMotionAndKeepAliveTasks()
+        activeActionTask?.cancel()
+        activeActionTask = nil
+        isJoystickActive = false
+        joystickDX = 0
+        joystickDY = 0
+        stationaryDrift.reset()
+
+        let effectiveMode = mode ?? travelMode
+        if travelMode != effectiveMode {
+            travelMode = effectiveMode
+        }
+
+        let engine = RoutePhysicsEngine(
+            route: route,
+            mode: effectiveMode,
+            speedOverrideMPS: speedOverrideMPS,
+            realism: realism
+        )
+        // Reflect clamped speed override for the chosen mode cleanly.
+        speedOverrideMPS = engine.speedOverrideMPS
+        physicsEngine = engine
+        activeRoute = route
+        let initialSnapshot = engine.currentSnapshot
+        routeSnapshot = initialSnapshot
+
+        currentPairingPath = trimmedPairing
+        lastErrorMessage = nil
+        didDropNotifyForCurrentSession = false
+
+        sessionEpoch &+= 1
+        let myEpoch = sessionEpoch
+
+        if connectionState == .idle || connectionState.isDropped {
+            connectionState = .connecting
+        }
+
         routeTask = Task { [weak self] in
             guard let self else { return }
-            var previous = coordinates[0]
-            await MainActor.run {
-                self.apply(previous, pairing: pairing, markRecent: true)
-            }
-            for next in coordinates.dropFirst() {
-                if Task.isCancelled { break }
-                let distance = CLLocation(latitude: previous.latitude, longitude: previous.longitude)
-                    .distance(from: CLLocation(latitude: next.latitude, longitude: next.longitude))
-                var speed = mode.baseSpeed * Double.random(in: 0.88...1.12)
-                speed = max(0.8, speed)
-                let stepMeters: CLLocationDistance = min(12, max(4, speed * 0.5))
-                let steps = max(1, Int(ceil(distance / stepMeters)))
-                for i in 1...steps {
-                    if Task.isCancelled { break }
-                    let t = Double(i) / Double(steps)
-                    let coord = CLLocationCoordinate2D(
-                        latitude: previous.latitude + (next.latitude - previous.latitude) * t,
-                        longitude: previous.longitude + (next.longitude - previous.longitude) * t
-                    )
-                    let delay = stepMeters / speed
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    await MainActor.run {
-                        self.apply(coord, pairing: pairing, markRecent: false)
-                    }
-                }
-                previous = next
-            }
-        }
-    }
 
-    func addFavorite(name: String, coordinate: CLLocationCoordinate2D) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let place = SavedPlace(
-            name: trimmed.isEmpty ? Self.coordinateLabel(coordinate) : trimmed,
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude
-        )
-        // Don't let a generic star overwrite a named favorite for the same spot.
-        if let existing = favorites.first(where: { $0.id == place.id }),
-           Self.isGenericFavoriteName(place.name),
-           !Self.isGenericFavoriteName(existing.name) {
-            return
-        }
-        favorites.removeAll { $0.id == place.id }
-        favorites.insert(place, at: 0)
-        SavedPlace.save(favorites, key: favoritesKey)
-    }
-
-    func renameFavorite(_ place: SavedPlace, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = favorites.firstIndex(where: { $0.id == place.id }) else { return }
-        favorites[index].name = trimmed
-        SavedPlace.save(favorites, key: favoritesKey)
-    }
-
-    func removeFavorite(_ place: SavedPlace) {
-        favorites.removeAll { $0.id == place.id }
-        SavedPlace.save(favorites, key: favoritesKey)
-    }
-
-    func removeRecent(_ place: SavedPlace) {
-        recents.removeAll { $0.id == place.id }
-        SavedPlace.save(recents, key: recentsKey)
-    }
-
-    /// Best display name for starring the current pin (search title, matching recent, etc.).
-    func suggestedFavoriteName(for coordinate: CLLocationCoordinate2D, fallback: String? = nil) -> String {
-        if let fallback, !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return fallback.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if let favorite = favorites.first(where: { $0.id == SavedPlace(name: "", latitude: coordinate.latitude, longitude: coordinate.longitude).id }),
-           !Self.isGenericFavoriteName(favorite.name) {
-            return favorite.name
-        }
-        if let recent = recents.first(where: {
-            abs($0.latitude - coordinate.latitude) < 0.00015 && abs($0.longitude - coordinate.longitude) < 0.00015
-        }), !Self.isGenericFavoriteName(recent.name) {
-            return recent.name
-        }
-        return Self.coordinateLabel(coordinate)
-    }
-
-    private static func coordinateLabel(_ coordinate: CLLocationCoordinate2D) -> String {
-        String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude)
-    }
-
-    private static func isGenericFavoriteName(_ name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed == "Favorite" { return true }
-        // Coordinate-looking labels from older teleports.
-        let parts = trimmed.split(separator: ",")
-        if parts.count == 2,
-           Double(parts[0].trimmingCharacters(in: .whitespaces)) != nil,
-           Double(parts[1].trimmingCharacters(in: .whitespaces)) != nil {
-            return true
-        }
-        return false
-    }
-
-    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
-        if status == .idle || status.isDropped {
-            status = .connecting
-        }
-        isBusy = true
-        let result = LocationEngine.set(
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
-            pairingPath: pairing.pairingPath,
-            deviceIP: TunnelConfig.targetIP
-        )
-        isBusy = false
-        switch result {
-        case .success:
-            simulated = coordinate
-            pin = coordinate
-            status = .active
-            lastError = nil
-            beginBackground()
-            locationKeeper.start()
-            startResend(pairing: pairing)
-            startHealth(pairing: pairing)
-            if markRecent {
-                pushRecent(coordinate)
-            }
-        case .failure(let error):
-            lastError = error.localizedDescription
-            if simulated != nil {
-                status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
-            } else {
-                status = .idle
-            }
-        }
-    }
-
-    private func tickJoystick(pairing: PairingStore) {
-        guard joystickActive, let current = simulated else { return }
-        let magnitude = hypot(joystickVector.dx, joystickVector.dy)
-        guard magnitude > 0.08 else { return }
-        let nx = joystickVector.dx / magnitude
-        let ny = -joystickVector.dy / magnitude
-        let speed = travelMode.baseSpeed * min(1.0, magnitude) * Double.random(in: 0.9...1.1)
-        let dt = 0.25
-        let meters = speed * dt
-        let next = offset(coordinate: current, eastMeters: nx * meters, northMeters: ny * meters)
-        apply(next, pairing: pairing, markRecent: false)
-    }
-
-    private func startResend(pairing: PairingStore) {
-        resendTimer?.invalidate()
-        resendTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                _ = LocationEngine.set(
-                    latitude: sim.latitude,
-                    longitude: sim.longitude,
-                    pairingPath: pairing.pairingPath,
+            await self.controller.updateConfiguration(
+                FixedTeleportController.Configuration(
+                    pairingPath: trimmedPairing,
                     deviceIP: TunnelConfig.targetIP
+                )
+            )
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let startResult = await self.controller.teleport(to: initialSnapshot.coordinate)
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let stateAfterStart = await self.controller.state
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+            self.connectionState = stateAfterStart
+
+            switch startResult {
+            case .success(let applied):
+                self.simulated = applied.clCoordinate
+                self.simulatedHeading = initialSnapshot.bearingDegrees
+                self.lastErrorMessage = nil
+                self.didDropNotifyForCurrentSession = false
+                self.beginBackgroundProtection()
+            case .failure(let error):
+                self.lastErrorMessage = error.localizedDescription
+                self.physicsEngine = nil
+                self.activeRoute = nil
+                self.routeSnapshot = nil
+                if stateAfterStart.isDropped {
+                    self.notifyDropIfNeeded(error.localizedDescription)
+                } else if stateAfterStart == .idle {
+                    self.simulated = nil
+                    self.endBackgroundProtection()
+                }
+                return
+            }
+
+            let capturedControllerEpoch = await self.controller.sessionEpoch
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            self.lastStreamDispatchUptime = ProcessInfo.processInfo.systemUptime
+            var previousTickUptime = self.lastStreamDispatchUptime
+
+            while !Task.isCancelled && self.sessionEpoch == myEpoch {
+                try? await Task.sleep(nanoseconds: Self.physicsTickNanoseconds)
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                let now = ProcessInfo.processInfo.systemUptime
+                let dt = max(0.05, min(1.0, now - previousTickUptime))
+                previousTickUptime = now
+
+                guard var activeEngine = self.physicsEngine else { break }
+                let snapshot = activeEngine.tick(dt: dt)
+                self.physicsEngine = activeEngine
+                self.routeSnapshot = snapshot
+                self.simulated = snapshot.coordinate.clCoordinate
+                self.simulatedHeading = snapshot.bearingDegrees
+
+                if snapshot.phase == .arrived {
+                    self.pendingStreamCoord = nil
+                    self.streamFlushTask?.cancel()
+                    self.streamFlushTask = nil
+
+                    let finalResult = await self.controller.streamCoordinate(
+                        snapshot.rawRoadCoordinate,
+                        expectedEpoch: capturedControllerEpoch
+                    )
+                    guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+                    await self.handleStreamResult(
+                        finalResult,
+                        coordinate: snapshot.rawRoadCoordinate,
+                        sessionEpoch: myEpoch
+                    )
+                    guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                    self.stationaryDrift.reset()
+                    self.startStationaryKeepAlive(anchor: snapshot.rawRoadCoordinate, epoch: myEpoch)
+                    break
+                }
+
+                if snapshot.phase == .paused {
+                    if self.keepAliveTask == nil {
+                        self.pendingStreamCoord = nil
+                        self.streamFlushTask?.cancel()
+                        self.streamFlushTask = nil
+                        self.stationaryDrift.reset()
+                        self.startStationaryKeepAlive(anchor: snapshot.rawRoadCoordinate, epoch: myEpoch)
+                    }
+                    continue
+                }
+
+                if self.keepAliveTask != nil {
+                    self.keepAliveTask?.cancel()
+                    self.keepAliveTask = nil
+                }
+
+                self.enqueueStreamCoordinate(
+                    snapshot.coordinate,
+                    sessionEpoch: myEpoch,
+                    controllerEpoch: capturedControllerEpoch
                 )
             }
         }
     }
 
-    private func stopResend() {
-        resendTimer?.invalidate()
-        resendTimer = nil
+    func pauseRoute() {
+        guard var engine = physicsEngine else { return }
+        engine.pause()
+        physicsEngine = engine
+        routeSnapshot = engine.currentSnapshot
     }
 
-    private func startHealth(pairing: PairingStore) {
-        healthTimer?.invalidate()
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                if case .dropped = self.status {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
-                } else if !LocationEngine.isSessionActive, self.isSpoofing {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
+    func resumeRoute() {
+        guard var engine = physicsEngine else { return }
+        engine.resume()
+        physicsEngine = engine
+        routeSnapshot = engine.currentSnapshot
+    }
+
+    func skipJunctionWait() {
+        guard var engine = physicsEngine else { return }
+        engine.skipJunctionWait()
+        physicsEngine = engine
+        routeSnapshot = engine.currentSnapshot
+    }
+
+    /// Switches travel mode live mid-route or while idle; syncs default `trafficStopsEnabled`
+    /// automatically when the user has not explicitly customized it.
+    func switchTravelMode(_ mode: TravelMode) {
+        travelMode = mode
+        speedOverrideMPS = nil
+
+        if !userCustomizedTrafficStops {
+            var updated = realism
+            updated.trafficStopsEnabled = mode.defaultTrafficStopsEnabled
+            applyInternalRealismUpdate(updated)
+        }
+
+        if var engine = physicsEngine {
+            engine.updateRealism(realism)
+            engine.switchMode(mode, speedOverrideMPS: nil)
+            physicsEngine = engine
+            routeSnapshot = engine.currentSnapshot
+        }
+    }
+
+    func setSpeedOverride(mps: Double?) {
+        if let mps, mps.isFinite, mps > 0.0 {
+            if var engine = physicsEngine {
+                engine.setSpeedOverride(mps)
+                physicsEngine = engine
+                speedOverrideMPS = engine.speedOverrideMPS
+                routeSnapshot = engine.currentSnapshot
+            } else {
+                // Store positive finite override directly so pre-route selection for another mode isn't
+                // prematurely clamped to the previous `travelMode` before `startRoute(_, mode:, ...)` runs.
+                speedOverrideMPS = min(50.0, max(0.2, mps))
+            }
+        } else {
+            speedOverrideMPS = nil
+            if var engine = physicsEngine {
+                engine.setSpeedOverride(nil)
+                physicsEngine = engine
+                routeSnapshot = engine.currentSnapshot
+            }
+        }
+    }
+
+    func updateRealism(_ config: RealismConfig) {
+        let sanitized = config.sanitized()
+        if sanitized.trafficStopsEnabled != realism.trafficStopsEnabled {
+            userCustomizedTrafficStops = true
+        }
+        realism = sanitized
+    }
+
+    // MARK: - Live Joystick
+
+    /// Starts live joystick steering from the active spoofed or real coordinate with 2 Hz DVT throttle.
+    /// Convention: `+dx` is East, `+dy` is North (matching `JoystickPad`).
+    func startJoystick(pairingPath: String) {
+        if isJoystickActive && isSpoofing {
+            return
+        }
+        let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPairing.isEmpty else {
+            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            return
+        }
+        guard let anchor = effectiveAnchorCoordinate, anchor.geoCoordinate.isValid else {
+            lastErrorMessage = "Drop a pin or wait for a location fix before using the joystick."
+            return
+        }
+
+        cancelMotionAndKeepAliveTasks()
+        activeActionTask?.cancel()
+        activeActionTask = nil
+        physicsEngine = nil
+        activeRoute = nil
+        routeSnapshot = nil
+        stationaryDrift.reset()
+
+        isJoystickActive = true
+        joystickDX = 0
+        joystickDY = 0
+        currentPairingPath = trimmedPairing
+        lastErrorMessage = nil
+        didDropNotifyForCurrentSession = false
+
+        sessionEpoch &+= 1
+        let myEpoch = sessionEpoch
+
+        if connectionState == .idle || connectionState.isDropped {
+            connectionState = .connecting
+        }
+
+        let startGeo = anchor.geoCoordinate
+        joystickTask = Task { [weak self] in
+            guard let self else { return }
+
+            await self.controller.updateConfiguration(
+                FixedTeleportController.Configuration(
+                    pairingPath: trimmedPairing,
+                    deviceIP: TunnelConfig.targetIP
+                )
+            )
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let startResult = await self.controller.teleport(to: startGeo)
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            let stateAfterStart = await self.controller.state
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+            self.connectionState = stateAfterStart
+
+            switch startResult {
+            case .success(let applied):
+                self.simulated = applied.clCoordinate
+                self.lastErrorMessage = nil
+                self.didDropNotifyForCurrentSession = false
+                self.beginBackgroundProtection()
+            case .failure(let error):
+                self.isJoystickActive = false
+                self.lastErrorMessage = error.localizedDescription
+                if stateAfterStart.isDropped {
+                    self.notifyDropIfNeeded(error.localizedDescription)
+                } else if stateAfterStart == .idle {
+                    self.endBackgroundProtection()
+                }
+                return
+            }
+
+            let capturedControllerEpoch = await self.controller.sessionEpoch
+            guard !Task.isCancelled && self.sessionEpoch == myEpoch else { return }
+
+            var currentGeo = startGeo
+            self.lastStreamDispatchUptime = ProcessInfo.processInfo.systemUptime
+            var previousTickUptime = self.lastStreamDispatchUptime
+            var lastKeepAliveUptime = self.lastStreamDispatchUptime
+
+            while !Task.isCancelled && self.sessionEpoch == myEpoch && self.isJoystickActive {
+                try? await Task.sleep(nanoseconds: Self.physicsTickNanoseconds)
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch && self.isJoystickActive else { break }
+
+                let now = ProcessInfo.processInfo.systemUptime
+                let dt = max(0.05, min(1.0, now - previousTickUptime))
+                previousTickUptime = now
+
+                let dx = self.joystickDX
+                let dy = self.joystickDY
+                let rawMag = hypot(dx, dy)
+
+                if rawMag > 0.08 {
+                    let clampedMag = min(1.0, rawMag)
+                    let nx = dx / rawMag
+                    let ny = dy / rawMag
+
+                    let baseSpeed: Double
+                    if let override = self.speedOverrideMPS {
+                        let range = self.travelMode.speedRangeMPS
+                        baseSpeed = min(range.upperBound, max(range.lowerBound, override))
+                    } else {
+                        baseSpeed = self.travelMode.defaultSpeedMPS
+                    }
+
+                    let distanceMeters = baseSpeed * clampedMag * dt
+                    currentGeo = currentGeo.offsetMeters(east: nx * distanceMeters, north: ny * distanceMeters)
+                    let heading = GeoCoordinate.normalizeBearing(atan2(nx, ny) * 180.0 / .pi)
+
+                    self.simulated = currentGeo.clCoordinate
+                    self.simulatedHeading = heading
+                    lastKeepAliveUptime = now
+
+                    self.enqueueStreamCoordinate(
+                        currentGeo,
+                        sessionEpoch: myEpoch,
+                        controllerEpoch: capturedControllerEpoch
+                    )
+                } else if now - lastKeepAliveUptime >= 8.0 {
+                    lastKeepAliveUptime = now
+                    let holdCoord: GeoCoordinate
+                    if self.realism.stationaryDriftEnabled {
+                        holdCoord = self.stationaryDrift.applyStationaryDrift(
+                            to: currentGeo,
+                            dt: 8.0,
+                            maxRadiusMeters: self.realism.stationaryDriftMaxMeters,
+                            enabled: true
+                        )
+                    } else {
+                        self.stationaryDrift.reset()
+                        holdCoord = currentGeo
+                    }
+                    let keepResult = await self.runKeepAliveResendWithLiveStateSync(
+                        overrideCoordinate: holdCoord,
+                        sessionEpoch: myEpoch
+                    )
+                    guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+                    await self.applyKeepAliveResult(keepResult, sessionEpoch: myEpoch)
                 }
             }
         }
     }
 
-    private func stopHealth() {
-        healthTimer?.invalidate()
-        healthTimer = nil
+    func updateJoystick(dx: Double, dy: Double) {
+        joystickDX = dx.isFinite ? min(1.0, max(-1.0, dx)) : 0
+        joystickDY = dy.isFinite ? min(1.0, max(-1.0, dy)) : 0
     }
 
-    private func pushRecent(_ coordinate: CLLocationCoordinate2D) {
-        pushNamedRecent(
-            name: Self.coordinateLabel(coordinate),
-            coordinate: coordinate
-        )
+    /// Closes the joystick overlay while continuing to hold the current spoofed location via 8s keep-alive.
+    func stopJoystick() {
+        let wasActive = isJoystickActive
+        isJoystickActive = false
+        joystickDX = 0
+        joystickDY = 0
+
+        joystickTask?.cancel()
+        joystickTask = nil
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        pendingStreamCoord = nil
+
+        if wasActive, isSpoofing, activeRoute == nil, let sim = simulated {
+            let holdEpoch = sessionEpoch
+            stationaryDrift.reset()
+            startStationaryKeepAlive(anchor: sim.geoCoordinate, epoch: holdEpoch)
+        }
     }
 
-    func pushNamedRecent(name: String, coordinate: CLLocationCoordinate2D) {
+    // MARK: - Favorites, Recents, and Saved Routes
+
+    func addFavorite(name: String, coordinate: CLLocationCoordinate2D) {
+        let geo = coordinate.geoCoordinate
+        guard geo.isValid else { return }
+
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = trimmed.isEmpty ? CoordinateParser.formatDecimal(geo) : trimmed
         let place = SavedPlace(
-            name: trimmed.isEmpty ? Self.coordinateLabel(coordinate) : trimmed,
+            name: resolvedName,
             latitude: coordinate.latitude,
             longitude: coordinate.longitude
         )
-        recents.removeAll {
-            abs($0.latitude - place.latitude) < 0.00015 && abs($0.longitude - place.longitude) < 0.00015
+
+        favorites.removeAll { existing in
+            existing.id == place.id || existing.coordinate.geoCoordinate.distance(to: geo) < Self.favoriteMatchRadiusMeters
         }
-        recents.insert(place, at: 0)
-        if recents.count > 20 { recents = Array(recents.prefix(20)) }
-        SavedPlace.save(recents, key: recentsKey)
+        favorites.insert(place, at: 0)
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
     }
 
-    private func beginBackground() {
-        guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-            self?.endBackground()
+    func removeFavorite(_ id: UUID) {
+        let uuidString = id.uuidString
+        favorites.removeAll { $0.id == uuidString }
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
+    }
+
+    func removeFavorite(_ id: SavedPlace.ID) {
+        favorites.removeAll { $0.id == id }
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
+    }
+
+    func removeFavorite(_ place: SavedPlace) {
+        removeFavorite(place.id)
+    }
+
+    func renameFavorite(_ place: SavedPlace, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = favorites.firstIndex(where: { $0.id == place.id }) else {
+            return
+        }
+        favorites[index].name = trimmed
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
+    }
+
+    func isFavorite(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        let geo = coordinate.geoCoordinate
+        guard geo.isValid else { return false }
+        return favorites.contains { existing in
+            existing.coordinate.geoCoordinate.distance(to: geo) < Self.favoriteMatchRadiusMeters
         }
     }
 
-    private func endBackground() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
+    func toggleFavorite(name: String, coordinate: CLLocationCoordinate2D) {
+        let geo = coordinate.geoCoordinate
+        guard geo.isValid else { return }
+        if isFavorite(coordinate) {
+            favorites.removeAll { existing in
+                existing.coordinate.geoCoordinate.distance(to: geo) < Self.favoriteMatchRadiusMeters
+            }
+            SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
+        } else {
+            addFavorite(name: name, coordinate: coordinate)
+        }
     }
 
-    private func postDropNotification(_ message: String) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    func clearRecents() {
+        recents = []
+        SavedPlace.save(recents, key: SavedPlace.recentsKey)
+    }
+
+    func removeRecent(_ id: SavedPlace.ID) {
+        recents.removeAll { $0.id == id }
+        SavedPlace.save(recents, key: SavedPlace.recentsKey)
+    }
+
+    func removeRecent(_ place: SavedPlace) {
+        removeRecent(place.id)
+    }
+
+    func saveRoute(name: String, waypoints: [SavedWaypoint], mode: TravelMode) {
+        guard waypoints.count >= 2 else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String
+        if !trimmed.isEmpty {
+            resolvedName = trimmed
+        } else {
+            let startLabel = waypoints.first?.name ?? "Start"
+            let endLabel = waypoints.last?.name ?? "Destination"
+            resolvedName = "\(startLabel) → \(endLabel)"
+        }
+
+        let saved = SavedRoute(
+            name: resolvedName,
+            waypoints: waypoints,
+            mode: mode,
+            savedAt: Date()
+        )
+        savedRoutes.insert(saved, at: 0)
+        if savedRoutes.count > Self.maxSavedRoutesCount {
+            savedRoutes = Array(savedRoutes.prefix(Self.maxSavedRoutesCount))
+        }
+        SavedRoute.save(savedRoutes, key: SavedRoute.storageKey)
+    }
+
+    func removeSavedRoute(_ id: UUID) {
+        savedRoutes.removeAll { $0.id == id }
+        SavedRoute.save(savedRoutes, key: SavedRoute.storageKey)
+    }
+
+    func removeSavedRoute(_ route: SavedRoute) {
+        removeSavedRoute(route.id)
+    }
+
+    // MARK: - Private Streaming & Keep-Alive Helpers
+
+    private func enqueueStreamCoordinate(
+        _ coordinate: GeoCoordinate,
+        sessionEpoch myEpoch: UInt64,
+        controllerEpoch: UInt64
+    ) {
+        pendingStreamCoord = coordinate
+        guard streamFlushTask == nil else { return }
+
+        streamFlushTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.sessionEpoch == myEpoch {
+                    self.streamFlushTask = nil
+                }
+            }
+
+            while !Task.isCancelled && self.sessionEpoch == myEpoch {
+                guard self.pendingStreamCoord != nil else { break }
+
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = now - self.lastStreamDispatchUptime
+                if elapsed < Self.streamMinIntervalSeconds {
+                    let waitSeconds = Self.streamMinIntervalSeconds - elapsed
+                    let waitNanos = UInt64(max(0.0, waitSeconds) * 1_000_000_000.0)
+                    try? await Task.sleep(nanoseconds: waitNanos)
+                    guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+                }
+
+                guard let latest = self.pendingStreamCoord else { break }
+                self.pendingStreamCoord = nil
+                self.lastStreamDispatchUptime = ProcessInfo.processInfo.systemUptime
+
+                let result = await self.controller.streamCoordinate(
+                    latest,
+                    expectedEpoch: controllerEpoch
+                )
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                await self.handleStreamResult(
+                    result,
+                    coordinate: latest,
+                    sessionEpoch: myEpoch
+                )
+            }
+        }
+    }
+
+    private func handleStreamResult(
+        _ result: Result<GeoCoordinate, LocationBackendError>,
+        coordinate: GeoCoordinate,
+        sessionEpoch myEpoch: UInt64
+    ) async {
+        guard self.sessionEpoch == myEpoch else { return }
+        switch result {
+        case .success:
+            let nextState = await controller.state
+            guard self.sessionEpoch == myEpoch else { return }
+            connectionState = nextState
+            lastErrorMessage = nil
+            didDropNotifyForCurrentSession = false
+
+        case .failure(.notActive):
+            // Stale epoch after Stop or session replacement — ignore cleanly.
+            return
+
+        case .failure(let error):
+            let currentState = await controller.state
+            guard self.sessionEpoch == myEpoch else { return }
+            connectionState = currentState
+
+            // Attempt bounded exponential backoff reconnection via `keepAliveResend` before surfacing drop.
+            if currentState.isDropped {
+                let recoveryResult = await runKeepAliveResendWithLiveStateSync(
+                    overrideCoordinate: coordinate,
+                    sessionEpoch: myEpoch
+                )
+                guard self.sessionEpoch == myEpoch else { return }
+                await applyKeepAliveResult(recoveryResult, sessionEpoch: myEpoch)
+            } else {
+                lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func startStationaryKeepAlive(anchor: GeoCoordinate, epoch myEpoch: UInt64) {
+        keepAliveTask?.cancel()
+        keepAliveTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.sessionEpoch == myEpoch {
+                try? await Task.sleep(nanoseconds: Self.stationaryKeepAliveNanoseconds)
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                let coordToSend: GeoCoordinate
+                if self.realism.stationaryDriftEnabled {
+                    coordToSend = self.stationaryDrift.applyStationaryDrift(
+                        to: anchor,
+                        dt: 8.0,
+                        maxRadiusMeters: self.realism.stationaryDriftMaxMeters,
+                        enabled: true
+                    )
+                } else {
+                    self.stationaryDrift.reset()
+                    coordToSend = anchor
+                }
+
+                await self.controller.updateConfiguration(
+                    FixedTeleportController.Configuration(
+                        pairingPath: self.currentPairingPath,
+                        deviceIP: TunnelConfig.targetIP
+                    )
+                )
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                let result = await self.runKeepAliveResendWithLiveStateSync(
+                    overrideCoordinate: coordToSend,
+                    sessionEpoch: myEpoch
+                )
+                guard !Task.isCancelled && self.sessionEpoch == myEpoch else { break }
+
+                await self.applyKeepAliveResult(result, sessionEpoch: myEpoch)
+            }
+        }
+    }
+
+    private func runKeepAliveResendWithLiveStateSync(
+        overrideCoordinate: GeoCoordinate?,
+        sessionEpoch myEpoch: UInt64
+    ) async -> Result<GeoCoordinate, LocationBackendError> {
+        let watcher = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, let self, self.sessionEpoch == myEpoch else { break }
+                let latest = await self.controller.state
+                guard !Task.isCancelled, self.sessionEpoch == myEpoch else { break }
+                if self.connectionState != latest {
+                    self.connectionState = latest
+                }
+            }
+        }
+        defer { watcher.cancel() }
+        return await controller.keepAliveResend(overrideCoordinate: overrideCoordinate)
+    }
+
+    private func applyKeepAliveResult(
+        _ result: Result<GeoCoordinate, LocationBackendError>,
+        sessionEpoch myEpoch: UInt64
+    ) async {
+        guard self.sessionEpoch == myEpoch else { return }
+        let nextState = await controller.state
+        guard self.sessionEpoch == myEpoch else { return }
+        connectionState = nextState
+
+        switch result {
+        case .success(let applied):
+            simulated = applied.clCoordinate
+            lastErrorMessage = nil
+            didDropNotifyForCurrentSession = false
+
+        case .failure(.notActive):
+            return
+
+        case .failure(let error):
+            lastErrorMessage = error.localizedDescription
+            if nextState.isDropped {
+                notifyDropIfNeeded(error.localizedDescription)
+            }
+        }
+    }
+
+    private func cancelMotionAndKeepAliveTasks() {
+        routeTask?.cancel()
+        routeTask = nil
+        joystickTask?.cancel()
+        joystickTask = nil
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        pendingStreamCoord = nil
+    }
+
+    // MARK: - Background Keep-Alive & Notifications
+
+    private func beginBackgroundProtection() {
+        backgroundKeepAlive.start()
+        if keepAliveAudioEnabled {
+            silentAudioKeepAlive.start()
+        }
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "wgps.spoof") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundProtection() {
+        silentAudioKeepAlive.stop()
+        backgroundKeepAlive.stop()
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
+    }
+
+    private func notifyDropIfNeeded(_ message: String) {
+        guard !didDropNotifyForCurrentSession else { return }
+        didDropNotifyForCurrentSession = true
+
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+
         let content = UNMutableNotificationContent()
-        content.title = "Locus spoof dropped"
+        content.title = "WGPS spoof interrupted"
         content.body = message
         content.sound = .default
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+
+        let request = UNNotificationRequest(
+            identifier: "wgps.spoof.dropped",
+            content: content,
+            trigger: nil
+        )
+        center.add(request)
     }
 
-    private func offset(coordinate: CLLocationCoordinate2D, eastMeters: Double, northMeters: Double) -> CLLocationCoordinate2D {
-        let earth = 6378137.0
-        let dLat = northMeters / earth * (180 / .pi)
-        let dLon = eastMeters / (earth * cos(coordinate.latitude * .pi / 180)) * (180 / .pi)
-        return CLLocationCoordinate2D(latitude: coordinate.latitude + dLat, longitude: coordinate.longitude + dLon)
+    // MARK: - Recents & Realism Persistence
+
+    private func recordRecent(name: String?, coordinate: CLLocationCoordinate2D) {
+        let geo = coordinate.geoCoordinate
+        guard geo.isValid else { return }
+
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedName = trimmed.isEmpty ? CoordinateParser.formatDecimal(geo) : trimmed
+        let place = SavedPlace(
+            name: resolvedName,
+            latitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
+
+        recents.removeAll { existing in
+            existing.id == place.id || existing.coordinate.geoCoordinate.distance(to: geo) < Self.favoriteMatchRadiusMeters
+        }
+        recents.insert(place, at: 0)
+        if recents.count > Self.maxRecentsCount {
+            recents = Array(recents.prefix(Self.maxRecentsCount))
+        }
+        SavedPlace.save(recents, key: SavedPlace.recentsKey)
+    }
+
+    private func applyInternalRealismUpdate(_ config: RealismConfig) {
+        let sanitized = config.sanitized()
+        isApplyingInternalRealismUpdate = true
+        realism = sanitized
+        isApplyingInternalRealismUpdate = false
+        Self.saveRealismConfig(sanitized)
+    }
+
+    private static func loadRealismConfig(defaultMode: TravelMode) -> RealismConfig {
+        guard let data = UserDefaults.standard.data(forKey: realismConfigKey),
+              let decoded = try? JSONDecoder().decode(RealismConfig.self, from: data) else {
+            return RealismConfig.defaultFor(mode: defaultMode)
+        }
+        return decoded.sanitized()
+    }
+
+    private static func saveRealismConfig(_ config: RealismConfig) {
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: realismConfigKey)
+        }
     }
 }
