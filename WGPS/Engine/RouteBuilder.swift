@@ -12,13 +12,13 @@ enum RouteBuilderError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .insufficientWaypoints:
-            return "Add at least a start and destination waypoint to build a route."
+            return L10n.tr("error.route.insufficient_waypoints")
         case .invalidCoordinate:
-            return "One or more route waypoints have invalid coordinates."
+            return L10n.tr("error.route.invalid_coordinate")
         case .noRouteFound(let legIndex):
-            return "No road route could be found for leg \(legIndex + 1)."
+            return L10n.tr("error.route.no_route_found", legIndex + 1)
         case .noRoadGeometry(let legIndex):
-            return "No real road route found for leg \(legIndex + 1). Move the pin closer to a road."
+            return L10n.tr("error.route.no_road_geometry", legIndex + 1)
         }
     }
 }
@@ -257,9 +257,7 @@ enum RouteBuilder {
         }
 
         return selected.enumerated().map { idx, candidate in
-            let title = candidate.trimmedName.isEmpty
-                ? "Route \(idx + 1)"
-                : "Via \(candidate.trimmedName)"
+            let title = L10n.routeTitle(roadName: candidate.trimmedName, fallbackIndex: idx + 1)
             let badge: String?
             if idx == 0 {
                 badge = "Fastest"
@@ -365,7 +363,7 @@ enum RouteBuilder {
             throw RouteBuilderError.noRoadGeometry(legIndex: 0)
         }
 
-        let title = combinedRoadName.isEmpty ? "Route 1" : "Via \(combinedRoadName)"
+        let title = L10n.routeTitle(roadName: combinedRoadName, fallbackIndex: 1)
         return RouteOption(
             title: title,
             badge: "Multi-stop",

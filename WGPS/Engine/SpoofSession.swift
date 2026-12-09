@@ -203,12 +203,12 @@ final class SpoofSession: ObservableObject {
     func teleport(to coordinate: CLLocationCoordinate2D, name: String? = nil, pairingPath: String) {
         let targetGeo = coordinate.geoCoordinate
         guard targetGeo.isValid else {
-            lastErrorMessage = LocationBackendError.invalidCoordinate.localizedDescription
+            lastErrorMessage = LocationBackendError.invalidCoordinate.localizedMessage
             return
         }
         let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPairing.isEmpty else {
-            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            lastErrorMessage = LocationBackendError.missingPairing.localizedMessage
             return
         }
 
@@ -263,9 +263,10 @@ final class SpoofSession: ObservableObject {
                 self.startStationaryKeepAlive(anchor: targetGeo, epoch: myEpoch)
 
             case .failure(let error):
-                self.lastErrorMessage = error.localizedDescription
+                let message = error.localizedMessage
+                self.lastErrorMessage = message
                 if nextState.isDropped {
-                    self.notifyDropIfNeeded(error.localizedDescription)
+                    self.notifyDropIfNeeded(message)
                 } else if nextState == .idle {
                     self.endBackgroundProtection()
                 }
@@ -309,7 +310,7 @@ final class SpoofSession: ObservableObject {
             self.simulated = nil
             if case .failure(let error) = result {
                 // Report diagnostic message if clear failed, but never trap state in `.dropped`.
-                self.lastErrorMessage = error.localizedDescription
+                self.lastErrorMessage = error.localizedMessage
             }
         }
     }
@@ -325,12 +326,12 @@ final class SpoofSession: ObservableObject {
         pairingPath: String
     ) {
         guard route.coordinates.count >= 2 else {
-            lastErrorMessage = "Route must contain at least 2 points."
+            lastErrorMessage = L10n.tr("error.route_min_points")
             return
         }
         let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPairing.isEmpty else {
-            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            lastErrorMessage = LocationBackendError.missingPairing.localizedMessage
             return
         }
 
@@ -405,14 +406,15 @@ final class SpoofSession: ObservableObject {
                 self.didDropNotifyForCurrentSession = false
                 self.beginBackgroundProtection()
             case .failure(let error):
-                self.lastErrorMessage = error.localizedDescription
+                let message = error.localizedMessage
+                self.lastErrorMessage = message
                 self.physicsEngine = nil
                 self.activeRoute = nil
                 self.routeSnapshot = nil
                 self.activeNavigation = nil
                 self.routeDestinationName = nil
                 if stateAfterStart.isDropped {
-                    self.notifyDropIfNeeded(error.localizedDescription)
+                    self.notifyDropIfNeeded(message)
                 } else if stateAfterStart == .idle {
                     self.simulated = nil
                     self.endBackgroundProtection()
@@ -578,11 +580,11 @@ final class SpoofSession: ObservableObject {
         }
         let trimmedPairing = pairingPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPairing.isEmpty else {
-            lastErrorMessage = LocationBackendError.missingPairing.localizedDescription
+            lastErrorMessage = LocationBackendError.missingPairing.localizedMessage
             return
         }
         guard let anchor = effectiveAnchorCoordinate, anchor.geoCoordinate.isValid else {
-            lastErrorMessage = "Drop a pin or wait for a location fix before using the joystick."
+            lastErrorMessage = L10n.tr("error.joystick_no_anchor")
             return
         }
 
@@ -637,10 +639,11 @@ final class SpoofSession: ObservableObject {
                 self.didDropNotifyForCurrentSession = false
                 self.beginBackgroundProtection()
             case .failure(let error):
+                let message = error.localizedMessage
                 self.isJoystickActive = false
-                self.lastErrorMessage = error.localizedDescription
+                self.lastErrorMessage = message
                 if stateAfterStart.isDropped {
-                    self.notifyDropIfNeeded(error.localizedDescription)
+                    self.notifyDropIfNeeded(message)
                 } else if stateAfterStart == .idle {
                     self.endBackgroundProtection()
                 }
@@ -831,8 +834,8 @@ final class SpoofSession: ObservableObject {
         if !trimmed.isEmpty {
             resolvedName = trimmed
         } else {
-            let startLabel = waypoints.first?.name ?? "Start"
-            let endLabel = waypoints.last?.name ?? "Destination"
+            let startLabel = waypoints.first?.name ?? L10n.tr("chooser.start_label")
+            let endLabel = waypoints.last?.name ?? L10n.tr("chooser.destination_label")
             resolvedName = "\(startLabel) → \(endLabel)"
         }
 
@@ -940,7 +943,7 @@ final class SpoofSession: ObservableObject {
                 guard self.sessionEpoch == myEpoch else { return }
                 await applyKeepAliveResult(recoveryResult, sessionEpoch: myEpoch)
             } else {
-                lastErrorMessage = error.localizedDescription
+                lastErrorMessage = error.localizedMessage
             }
         }
     }
@@ -1027,9 +1030,10 @@ final class SpoofSession: ObservableObject {
             return
 
         case .failure(let error):
-            lastErrorMessage = error.localizedDescription
+            let message = error.localizedMessage
+            lastErrorMessage = message
             if nextState.isDropped {
-                notifyDropIfNeeded(error.localizedDescription)
+                notifyDropIfNeeded(message)
                 if isRouteActive && !isRoutePaused && !isRouteArrived {
                     pauseRoute()
                     pendingStreamCoord = nil
@@ -1085,7 +1089,7 @@ final class SpoofSession: ObservableObject {
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
         let content = UNMutableNotificationContent()
-        content.title = "WGPS spoof interrupted"
+        content.title = L10n.tr("notify.spoof_interrupted_title")
         content.body = message
         content.sound = .default
 

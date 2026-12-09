@@ -94,6 +94,7 @@
 "map.target.empty_hint" = "Drop a pin, search, or enable Aim Mode";
 "map.target.current_spoof" = "Current spoof";
 "map.target.current_location" = "Current location";
+"map.target.map_center" = "Map center";
 "map.action.copy_coords_a11y" = "Copy coordinates";
 "map.action.remove_favorite_a11y" = "Remove from Favorites";
 "map.action.save_favorite_a11y" = "Save to Favorites";
@@ -107,10 +108,12 @@
 "map.action.recenter_a11y" = "Re-center 3D navigation camera";
 "map.toast.aim_hint" = "Pan map to aim, then tap Teleport";
 "map.control.center_a11y" = "Center on active location";
+"map.control.fit_route_a11y" = "Fit route overview";
 "map.control.map_style_a11y" = "Cycle map style";
 "map.control.exit_aim_a11y" = "Exit center-pin aim mode";
 "map.control.enable_aim_a11y" = "Enable center-pin aim mode";
 "map.control.route_planner_a11y" = "Open route planner";
+"map.control.choose_route_a11y" = "Choose road route";
 "map.control.hide_joystick_a11y" = "Hide live joystick";
 "map.control.show_joystick_a11y" = "Show live joystick";
 
@@ -141,7 +144,10 @@
 "chooser.start_navigation" = "Start Navigation";
 "chooser.switch_route" = "Switch route";
 "chooser.route_saved" = "Route saved";
+"chooser.save_alert_message" = "Save this route and travel mode for one-tap replay later.";
 "chooser.select_route_a11y" = "Select route %@";
+"chooser.eta_pill_selected_a11y" = "%@, %@, selected";
+"chooser.eta_pill_unselected_a11y" = "%@, %@, tap to select";
 "route.badge.fastest" = "Fastest";
 "route.badge.shortest" = "Shortest";
 "route.badge.multistop" = "Multi-stop";

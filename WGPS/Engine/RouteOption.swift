@@ -36,6 +36,21 @@ struct RouteOption: Identifiable, Equatable, Sendable {
         route.events.filter { $0.kind == .junction }.count
     }
 
+    var localizedTitle: String {
+        L10n.localizeRouteTitle(title, roadName: route.name)
+    }
+
+    var localizedBadge: String? {
+        badge.map(L10n.localizeRouteBadge)
+    }
+
+    var isFastestBadge: Bool {
+        guard let raw = badge?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return raw == "fastest" || raw == "nhanh nhất"
+    }
+
     /// Coordinate at the midpoint (`totalDistance * 0.5`) along the polyline for floating map ETA pills.
     var midpointCoordinate: CLLocationCoordinate2D {
         PolylineMath.interpolate(

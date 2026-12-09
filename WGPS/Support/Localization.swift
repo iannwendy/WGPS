@@ -190,14 +190,36 @@ enum L10n {
         return tr("route.title.via", trimmed)
     }
 
+    /// Re-localizes an existing route option title live (e.g. after switching app language mid-preview).
+    static func localizeRouteTitle(_ rawTitle: String, roadName: String) -> String {
+        let trimmedRoad = roadName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedRoad.isEmpty {
+            return tr("route.title.via", trimmedRoad)
+        }
+        let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Route ", "Tuyến "] where trimmedTitle.hasPrefix(prefix) {
+            let suffix = trimmedTitle.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let number = Int(suffix) {
+                return tr("route.title.numbered", number)
+            }
+        }
+        for prefix in ["Via ", "Qua "] where trimmedTitle.hasPrefix(prefix) {
+            let suffix = trimmedTitle.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty {
+                return tr("route.title.via", suffix)
+            }
+        }
+        return trimmedTitle
+    }
+
     /// Localizes standard route option badges (`"Fastest"`, `"Shortest"`, `"Multi-stop"`) live.
     static func localizeRouteBadge(_ badge: String) -> String {
         switch badge.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "fastest":
+        case "fastest", "nhanh nhất":
             return tr("route.badge.fastest")
-        case "shortest":
+        case "shortest", "ngắn nhất":
             return tr("route.badge.shortest")
-        case "multi-stop", "multistop":
+        case "multi-stop", "multistop", "nhiều điểm":
             return tr("route.badge.multistop")
         default:
             return badge

@@ -84,7 +84,7 @@ final class PairingStore: ObservableObject {
             let data = try Data(contentsOf: sourceURL)
             try importData(data)
         } catch {
-            lastError = error.localizedDescription
+            lastError = L10n.localizedErrorMessage(for: error)
             throw error
         }
     }
@@ -109,7 +109,7 @@ final class PairingStore: ObservableObject {
             pairingInfo = info
             lastError = nil
         } catch {
-            lastError = error.localizedDescription
+            lastError = L10n.localizedErrorMessage(for: error)
             throw error
         }
     }
@@ -137,7 +137,7 @@ final class PairingStore: ObservableObject {
 
         guard let data = candidates.compactMap({ $0 }).first(where: { !$0.isEmpty }) else {
             let error = PairingImportError.emptyClipboard
-            lastError = error.localizedDescription
+            lastError = L10n.localizedErrorMessage(for: error)
             throw error
         }
 
@@ -154,7 +154,7 @@ final class PairingStore: ObservableObject {
         do {
             try removePairing()
         } catch {
-            lastError = error.localizedDescription
+            lastError = L10n.localizedErrorMessage(for: error)
         }
     }
 
@@ -175,7 +175,7 @@ enum PairingImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyClipboard:
-            return "Clipboard is empty. Copy your RPPairing plist text (or file), then try Paste again."
+            return L10n.tr("error.clipboard_empty_pairing")
         }
     }
 }

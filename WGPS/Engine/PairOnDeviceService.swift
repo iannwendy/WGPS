@@ -110,8 +110,8 @@ final class PairOnDeviceService: ObservableObject {
     fileprivate func handleConnected() {
         phase = .deviceConnected
         Self.postPlainNotification(
-            title: "WGPS connected",
-            body: "Generating pairing code…"
+            title: L10n.tr("pair.notify.connected_title"),
+            body: L10n.tr("pair.notify.connected_body")
         )
     }
 
@@ -127,8 +127,8 @@ final class PairOnDeviceService: ObservableObject {
         phase = .succeeded
         teardown()
         Self.postPlainNotification(
-            title: "WGPS paired",
-            body: "RPPairing is ready. Connect LocalDevVPN, then teleport."
+            title: L10n.tr("pair.notify.paired_title"),
+            body: L10n.tr("pair.notify.paired_body")
         )
     }
 
@@ -168,7 +168,7 @@ final class PairOnDeviceService: ObservableObject {
 
     private static func postPINNotification(_ pin: String) {
         let content = UNMutableNotificationContent()
-        content.title = "WGPS pairing code"
+        content.title = L10n.tr("pair.notify.pin_title")
         content.body = pin
         content.sound = .default
         if #available(iOS 15.0, *) {
@@ -190,7 +190,7 @@ final class PairOnDeviceService: ObservableObject {
     private static func runBlockingAccept(outputPath: String, box: PairCallbackBox) {
         #if targetEnvironment(simulator)
         DispatchQueue.main.async {
-            box.owner?.handleFailure("On-device pairing requires a physical iPhone running iOS 27 or later.")
+            box.owner?.handleFailure(L10n.tr("error.pair.simulator_unsupported"))
         }
         #else
         let name = "WGPS"
@@ -222,7 +222,7 @@ final class PairOnDeviceService: ObservableObject {
             if let cMessage = err.pointee.message {
                 message = String(cString: cMessage)
             } else {
-                message = "Unknown pairing error (\(err.pointee.code))"
+                message = L10n.tr("error.pair.unknown", Int(err.pointee.code))
             }
             idevice_error_free(err)
             DispatchQueue.main.async { box.owner?.handleFailure(message) }
@@ -231,7 +231,7 @@ final class PairOnDeviceService: ObservableObject {
 
         guard let outFile else {
             DispatchQueue.main.async {
-                box.owner?.handleFailure("Pairing finished but no pairing file was returned.")
+                box.owner?.handleFailure(L10n.tr("error.pair.no_file_returned"))
             }
             return
         }
@@ -249,11 +249,11 @@ final class PairOnDeviceService: ObservableObject {
             if let cMessage = writeError.pointee.message {
                 message = String(cString: cMessage)
             } else {
-                message = "Failed to write pairing file"
+                message = L10n.tr("error.pair.write_failed")
             }
             idevice_error_free(writeError)
             DispatchQueue.main.async {
-                box.owner?.handleFailure("Paired, but failed to save file: \(message)")
+                box.owner?.handleFailure(L10n.tr("error.pair.save_failed", message))
             }
             return
         }

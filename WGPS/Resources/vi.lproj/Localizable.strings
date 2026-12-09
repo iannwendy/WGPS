@@ -94,6 +94,7 @@
 "map.target.empty_hint" = "Thả ghim, tìm kiếm hoặc bật chế độ Ngắm tâm";
 "map.target.current_spoof" = "Vị trí đang giả lập";
 "map.target.current_location" = "Vị trí hiện tại";
+"map.target.map_center" = "Tâm bản đồ";
 "map.action.copy_coords_a11y" = "Sao chép tọa độ";
 "map.action.remove_favorite_a11y" = "Bỏ khỏi Đã lưu";
 "map.action.save_favorite_a11y" = "Lưu vào Đã lưu";
@@ -107,10 +108,12 @@
 "map.action.recenter_a11y" = "Đưa camera dẫn đường 3D về tâm";
 "map.toast.aim_hint" = "Di chuyển bản đồ để ngắm, rồi nhấn Dịch chuyển";
 "map.control.center_a11y" = "Đưa về vị trí hiện tại";
+"map.control.fit_route_a11y" = "Thu gọn toàn tuyến đường";
 "map.control.map_style_a11y" = "Đổi kiểu bản đồ";
 "map.control.exit_aim_a11y" = "Thoát chế độ ngắm tâm";
 "map.control.enable_aim_a11y" = "Bật chế độ ngắm tâm";
 "map.control.route_planner_a11y" = "Mở lập tuyến đường";
+"map.control.choose_route_a11y" = "Chọn tuyến đường bộ";
 "map.control.hide_joystick_a11y" = "Ẩn cần điều khiển";
 "map.control.show_joystick_a11y" = "Hiện cần điều khiển";
 
@@ -141,7 +144,10 @@
 "chooser.start_navigation" = "Bắt đầu dẫn đường";
 "chooser.switch_route" = "Đổi tuyến";
 "chooser.route_saved" = "Đã lưu tuyến";
+"chooser.save_alert_message" = "Lưu tuyến đường và phương tiện này để chạy lại bằng một chạm về sau.";
 "chooser.select_route_a11y" = "Chọn tuyến %@";
+"chooser.eta_pill_selected_a11y" = "%@, %@, đang chọn";
+"chooser.eta_pill_unselected_a11y" = "%@, %@, chạm để chọn";
 "route.badge.fastest" = "Nhanh nhất";
 "route.badge.shortest" = "Ngắn nhất";
 "route.badge.multistop" = "Nhiều điểm";
