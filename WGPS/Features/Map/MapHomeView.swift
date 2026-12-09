@@ -2061,7 +2061,6 @@ private struct SpoofBeaconAnnotation: View {
     }
 
     var body: some View {
-        let _ = appLanguageRaw
         ZStack {
             Circle()
                 .fill(beaconColor.opacity(0.24))
@@ -2096,7 +2095,6 @@ private struct AimReticleOverlay: View {
     let coordinate: CLLocationCoordinate2D
 
     var body: some View {
-        let _ = appLanguageRaw
         ZStack {
             Circle()
                 .stroke(WGPSTheme.mint.opacity(0.75), lineWidth: 2)
