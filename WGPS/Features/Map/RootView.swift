@@ -19,6 +19,12 @@ struct RootView: View {
                 get: { session.lastErrorMessage != nil },
                 set: { if !$0 { session.dismissError() } }
             )) {
+                Button("Copy Error") {
+                    if let message = session.lastErrorMessage {
+                        UIPasteboard.general.string = message
+                    }
+                    session.dismissError()
+                }
                 Button("OK", role: .cancel) {
                     session.dismissError()
                 }
