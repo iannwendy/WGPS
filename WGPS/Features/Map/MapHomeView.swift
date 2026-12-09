@@ -338,6 +338,9 @@ struct MapHomeView: View {
                 .ignoresSafeArea()
                 .onMapCameraChange(frequency: .continuous) { context in
                     mapCenterCoordinate = context.region.center
+                    if isFollowing3D && position.positionedByUser {
+                        isFollowing3D = false
+                    }
                     if isAimMode {
                         aimCoordinate = context.region.center
                         reverseGeocodeAim(context.region.center)
@@ -1579,15 +1582,23 @@ struct MapHomeView: View {
         if let anchor = session.effectiveAnchorCoordinate {
             let startLabel = session.isSpoofing ? (spoofedPlaceName ?? "Current spoof") : "Current location"
             chooserStart = (name: startLabel, coordinate: anchor)
+            if let dest = resolvedDest,
+               anchor.geoCoordinate.distance(to: dest.coordinate.geoCoordinate) < 5.0 {
+                // Already anchored at this pin (e.g. immediately after teleporting here); open ready to pick a destination.
+                chooserDestination = nil
+            } else {
+                chooserDestination = resolvedDest
+            }
         } else if let dest = resolvedDest,
                   mapCenterCoordinate.geoCoordinate.distance(to: dest.coordinate.geoCoordinate) < 5.0 {
             // Avoid collapsing Start & Destination onto the exact same map center when no GPS anchor exists yet.
             chooserStart = nil
+            chooserDestination = resolvedDest
         } else {
             chooserStart = (name: "Map center", coordinate: mapCenterCoordinate)
+            chooserDestination = resolvedDest
         }
 
-        chooserDestination = resolvedDest
         isRouteChooserActive = true
 
         if chooserStart != nil && chooserDestination != nil {
@@ -1900,8 +1911,10 @@ struct MapHomeView: View {
             width: paddedWidth,
             height: paddedHeight
         )
+        let clamped = rect.intersection(.world)
+        let targetRect = (!clamped.isNull && !clamped.isEmpty) ? clamped : rect
         withAnimation(.easeInOut(duration: 0.45)) {
-            position = .rect(rect)
+            position = .rect(targetRect)
         }
     }
 
