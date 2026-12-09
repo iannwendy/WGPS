@@ -1,82 +1,105 @@
-# Locus
+# WGPS
 
-Free and open-source iPhone location teleport. Tap the map, search a place, or drive a route — Locus injects coordinates through Apple’s **developer location service** into `locationd`, so Maps and other apps see the spoofed GPS (not just a Wi‑Fi lookup that outdoor GPS will overwrite).
+Open-source, fully on-device iOS GPS teleport and realistic movement simulator for iPhone (iOS 18–27).
 
-<p align="center">
-  <img src="docs/screenshots/map.png" alt="Locus map with spoof pin" width="180" />
-  <img src="docs/screenshots/spoofing.png" alt="Locus spoofing in 3D" width="180" />
-  <img src="docs/screenshots/joystick.png" alt="Locus joystick controls" width="180" />
-  <img src="docs/screenshots/route.png" alt="Locus route on map" width="180" />
-</p>
+WGPS injects coordinates directly into Apple's `locationd` via the system developer location simulation service (using the MIT-licensed [`idevice`](https://github.com/jkcoxson/idevice) FFI over [`LocalDevVPN`](https://apps.apple.com/us/app/localdevvpn/id6755608044)), paired with a pure-Swift kinematic movement engine (`WGPSCore`) for natural walking, jogging, cycling, and driving along real roads.
+
+- **Bundle ID:** `com.iannwendy.wgps`
+- **URL Scheme:** `wgps://`
+- **Target OS:** iOS 18.0 – iOS 27+ (optimized for **iPhone 14 Pro Max on iOS 27**, zero computer required)
+- **Signing:** Ships as a clean **unsigned `WGPS.ipa`** with zero macOS sandbox keys and no hardcoded `get-task-allow` — compatible with third-party signing certs (Feather, ESign, KravaSign, Distribution/Ad-Hoc/Enterprise) and Free Apple IDs (SideStore, AltStore, Sideloadly, LiveContainer).
+
+---
 
 ## Features
 
-- One-tap teleport (map pin or place search)
-- Live joystick — walk / run / cycle / drive with light speed variation
-- Walk/Drive routing on real roads & footpaths (MapKit)
-- Draw a path or import / export GPX
-- Background keep-alive + live status bar + drop alerts
-- Favorites & recents
-- First-run setup walkthrough
-- Fully on-device — no analytics, nothing uploaded
+- **Fixed Teleport & Seamless Move:** Drop a pin, aim with Center-Pin mode, search places, or paste coordinates / Apple Maps / Google Maps links (`lat, lon`, DMS, `geo:`, `@lat,lon`, `ll=`). Jump directly to a new point while spoofing (**Move here**) without leaking real GPS.
+- **Realistic Road Movement (`WGPSCore`):**
+  - 4 live-switchable modes: **Walk**, **Jog**, **Cycle**, **Drive**.
+  - Road-snapped multi-stop routes via MapKit, GPX 1.1 import/export, and freehand paths.
+  - Organic pace variation (AR(1) drift), curve & junction speed reduction, kinematic braking (`v² / 2a`), configurable traffic-light stops with live countdown + **Skip**, and lane-safe GPS micro-drift.
+- **Live Simulation HUD & Joystick:** Dark-glass HUD with `Speed`, `Remaining`, `ETA`, live phase indicator, inline mode switcher, Pause/Resume, 3D Follow camera, and live movement joystick.
+- **Background Reliability:** Background location + optional silent audio keep-alive, bounded reconnect backoff, and drop notifications.
+- **iOS 27 Zero-Computer Pairing:** Advertises **WGPS** over Bonjour (`_remotepairing-pairable-host._tcp`) so iOS 27 pairs directly in Settings with a 6-digit PIN. Also supports RPPairing file import/clipboard paste for iOS 18–26.
+- **100% On-Device & Private:** No accounts, no servers, no analytics.
 
-## Install
+---
 
-See [SETUP.md](SETUP.md) for full steps. Grab a prebuilt IPA from [Releases](https://github.com/ChrisMack32/Locus/releases), or build from source below.
+## Quick Start / Cài đặt nhanh (iOS 27 + IPA Signing Cert)
 
-Bundle ID: `com.chrismack.locus`
+> Full bilingual guide (Tiếng Việt + English): **[SETUP.md](SETUP.md)**
 
-### LiveContainer
+1. **Get `WGPS.ipa`:** Download the unsigned `WGPS.ipa` artifact (`WGPS-unsigned-ipa`) from **[GitHub Actions](https://github.com/iannwendy/WGPS/actions/workflows/build-ios.yml)** or **[Releases](https://github.com/iannwendy/WGPS/releases)**.
+2. **Sign & Install:** Sign `WGPS.ipa` with your existing iPhone signing certificate (Feather / ESign / KravaSign / Sideloadly) and install.
+3. **Developer Mode:** Enable **Settings › Privacy & Security › Developer Mode** (restart if prompted).
+4. **Pair on this iPhone (iOS 27 — no computer):** Open **WGPS** → **Pair on this iPhone** → go to **Settings › Privacy & Security › Developer Mode › Pair with Host** → pick **WGPS** → enter iPhone passcode → enter the 6-digit PIN from WGPS.
+5. **LocalDevVPN:** Install **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** from the App Store and turn it on (`10.7.0.1`). It returns straight to WGPS via `wgps://`.
+6. **Teleport / Drive:** Start your first spoof while on Wi‑Fi; once active, it can continue on cellular.
 
-File pickers often don’t work inside LiveContainer. Use one of these:
+---
 
-1. Long-press **Locus** → **Settings** → enable **Fix File Picker**, then try Import again.
-2. Share the pairing file **into LiveContainer → Locus**.
-3. Copy the RPPairing plist contents → in Locus use **Paste RPPairing from clipboard** (setup or Settings).
+## Architecture
 
-## How it works
-
-Locus uses the MIT-licensed [idevice](https://github.com/jkcoxson/idevice) FFI to talk to Apple’s DVT location simulation over an on-device developer tunnel (the same class of mechanism Xcode uses).
-
-**iOS 27:** Settings → **Pair on this iPhone** advertises `_remotepairing-pairable-host._tcp`. Confirm the 6-digit code under Settings › Privacy & Security › Developer Mode › Pair with Host — no computer.
-
-**iOS 18–26:** import an **RPPairing** file once from [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases).
-
-Also install **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** (loopback tunnel, default `10.7.0.1`), then sideload Locus.
-
-Start a teleport on Wi‑Fi first; the session can keep working on cellular afterward.
-
-### Pokémon GO & similar games
-
-Locus spoofs location the same way Xcode’s developer tools do: it tells iOS “you’re here,” and other apps read that from the system. Apps that just trust GPS (Apple Maps, etc.) will follow it.
-
-**Pokémon GO is different.** It runs its own location checks and often rejects developer / simulated GPS (e.g. “Failed to detect location”). That’s expected with this method, not a Locus bug, and there’s no supported fix for it in this app.
-
-Tools like **iPogo** (and similar modified clients such as SpooferPro) work differently: they’re a **modified Pokémon GO app**, not a system-wide location spoof. Features live *inside* that altered game client, instead of feeding coordinates through iOS for every app. Locus never patches or replaces Pokémon GO; it only changes what the system reports. So those tools can appear to “work in Pokémon GO” while Locus correctly drives Maps but still gets blocked by Pokémon GO’s checks.
-
-Locus is for system-level teleporting. It isn’t a Pokémon GO client or an anti-cheat bypass.
-
-## Build
-
-Building from source needs an Apple Developer account (free or paid) for code signing. The published IPA does **not** — just sideload it.
-
-1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) if needed: `brew install xcodegen`
-2. Set your **Team ID** in `project.yml` (`DEVELOPMENT_TEAM`), *or* pick your team under Xcode → Signing & Capabilities after generating the project.
-3. Generate and open:
-
-```bash
-xcodegen generate
-open Locus.xcodeproj
+```text
+WGPS/
+├── WGPSCore/                  # Pure-Swift SPM package (macOS + iOS, zero UIKit/idevice deps)
+│   ├── Package.swift          # Runs locally via `swift test`
+│   ├── Sources/WGPSCore/      # Geo math, CoordinateParser, RouteJunctionDetector, RoutePhysicsEngine,
+│   │                          # GPSMicroDrift, FixedTeleportController, GPXCodec, PairingValidator
+│   └── Tests/WGPSCoreTests/   # Deterministic physics, parser, GPX, and controller unit tests
+├── WGPS/                      # iOS SwiftUI application target (`com.iannwendy.wgps`)
+│   ├── App/                   # WGPSApp entry point, URL & GPX routing
+│   ├── Engine/                # idevice DVT bridge (device-only), SpoofSession, RouteBuilder, iOS 27 pairing host
+│   ├── Features/              # Map, Route Planner, Live HUD, Joystick, Onboarding, Settings
+│   ├── Support/               # Mirrage-inspired dark glass Theme, LocalDevVPN, SavedPlace, pickers
+│   └── Resources/             # Info.plist, Assets.xcassets
+├── WGPSTests/                 # iOS Simulator XCTest target
+├── Vendor/idevice/            # Prebuilt arm64 device-only libidevice_ffi.a + headers
+├── project.yml                # XcodeGen project specification (source of truth)
+└── .github/workflows/         # Automated SwiftPM tests, Simulator tests, and unsigned arm64 IPA build
 ```
 
-Or build from the CLI (replace with your Team ID from [developer.apple.com/account](https://developer.apple.com/account) → Membership):
+---
+
+## Build from Source
+
+### 1. Run Pure-Swift Core Tests (macOS CLI — no full Xcode required)
 
 ```bash
-xcodegen generate
-xcodebuild -project Locus.xcodeproj -scheme Locus -configuration Release \
-  -destination 'generic/platform=iOS' DEVELOPMENT_TEAM=YOUR_TEAM_ID build
+cd WGPSCore
+swift test
 ```
+
+### 2. Generate Xcode Project & Build iOS App (macOS with Xcode 16+)
+
+```bash
+brew install xcodegen
+xcodegen generate
+open WGPS.xcodeproj
+```
+
+Build an unsigned Release `arm64` `.app` via CLI:
+
+```bash
+xcodebuild build \
+  -project WGPS.xcodeproj \
+  -scheme WGPS \
+  -configuration Release \
+  -sdk iphoneos \
+  -arch arm64 \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY=""
+```
+
+Or select your Apple Developer Team (free or paid) under **Signing & Capabilities** in Xcode and run directly on your iPhone.
+
+---
+
+## Notes on Games (e.g. Pokémon GO)
+
+WGPS injects system-level simulated GPS via Apple's developer location simulation service — the same mechanism Xcode uses. Apps that trust CoreLocation (Apple Maps, Google Maps, Find My, navigation apps, etc.) follow the simulated position. Games with proprietary anti-cheat checks (such as Pokémon GO) frequently detect and reject system-level developer location simulation; WGPS does not modify or patch third-party game clients.
 
 ## License
 
-MIT. `Vendor/idevice` contains the idevice FFI (MIT). Locus is an independent open-source project and is not affiliated with Mirage / Wapixel.
+MIT License. Built on the MIT-licensed [`idevice`](https://github.com/jkcoxson/idevice) FFI and originally forked from the MIT-licensed Locus codebase. WGPS is an independent open-source project.
