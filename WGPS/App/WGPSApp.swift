@@ -45,7 +45,7 @@ struct WGPSApp: App {
                 try pairing.importPairing(from: url)
             } catch {
                 pairing.lastError = error.localizedDescription
-                session.lastError = error.localizedDescription
+                session.lastErrorMessage = error.localizedDescription
             }
         } else if ext == "gpx" {
             NotificationCenter.default.post(name: .wgpsImportGPX, object: url)
