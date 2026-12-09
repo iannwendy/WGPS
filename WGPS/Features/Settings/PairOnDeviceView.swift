@@ -12,6 +12,7 @@ struct PairOnDeviceView: View {
     @EnvironmentObject private var pairing: PairingStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     @StateObject private var host = PairOnDeviceService()
     @State private var copiedPIN = false
@@ -20,16 +21,17 @@ struct PairOnDeviceView: View {
     var onFinished: (() -> Void)?
 
     var body: some View {
+        let _ = appLanguageRaw
         Group {
             if mode == .sheet {
                 NavigationStack {
                     scrollContent
                         .background(WGPSTheme.background.ignoresSafeArea())
-                        .navigationTitle("Pair on this iPhone")
+                        .navigationTitle(L10n.tr("pair.nav_title"))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Close") {
+                                Button(L10n.tr("common.close")) {
                                     host.resetToIdle()
                                     dismiss()
                                 }
@@ -86,10 +88,10 @@ struct PairOnDeviceView: View {
             HStack(spacing: 8) {
                 Image(systemName: "iphone.gen3.radiowaves.left.and.right")
                     .foregroundStyle(WGPSTheme.mint)
-                Text("Zero-computer iOS 27 pairing")
+                Text(L10n.tr("pair.header.title"))
                     .font(.title3.weight(.bold))
             }
-            Text("WGPS advertises a local pairable host on this iPhone. Confirm the 6-digit PIN in Developer Mode to generate your RPPairing file directly on-device.")
+            Text(L10n.tr("pair.header.body"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -101,10 +103,10 @@ struct PairOnDeviceView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .foregroundStyle(WGPSTheme.mint)
-                Text("Zero-computer pairing")
+                Text(L10n.tr("pair.embedded.title"))
                     .font(.headline)
             }
-            Text("Keep WGPS running in the background while you switch briefly to Settings to confirm the 6-digit PIN.")
+            Text(L10n.tr("pair.embedded.body"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -113,10 +115,10 @@ struct PairOnDeviceView: View {
 
     private var stepsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            stepRow(1, "Tap Start pairing and allow Local Network + Location if prompted.")
-            stepRow(2, "Allow notifications so the 6-digit PIN pops up as a banner over Settings.")
-            stepRow(3, "Open Settings › Privacy & Security › Developer Mode › Pair with Host → WGPS.")
-            stepRow(4, "Enter your iPhone unlock passcode first, then type WGPS’s 6-digit PIN on the next prompt.")
+            stepRow(1, L10n.tr("pair.step.1"))
+            stepRow(2, L10n.tr("pair.step.2"))
+            stepRow(3, L10n.tr("pair.step.3"))
+            stepRow(4, L10n.tr("pair.step.4"))
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,10 +141,10 @@ struct PairOnDeviceView: View {
 
     private var tipCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Troubleshooting", systemImage: "lightbulb.fill")
+            Label(L10n.tr("pair.tip.title"), systemImage: "lightbulb.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(WGPSTheme.amber)
-            Text("Keep WGPS open while confirming in Developer Mode — do not force-quit. If “WGPS” disappears under Pair with Host, tap Close, reopen Pair on this iPhone, and restart pairing.")
+            Text(L10n.tr("pair.tip.body"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -164,9 +166,9 @@ struct PairOnDeviceView: View {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.title2)
                     .foregroundStyle(WGPSTheme.mint)
-                Text("Ready to advertise WGPS")
+                Text(L10n.tr("pair.status.idle_title"))
                     .font(.subheadline.weight(.semibold))
-                Text("Tap Start pairing below, then switch to Settings › Developer Mode.")
+                Text(L10n.tr("pair.status.idle_body"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -174,9 +176,9 @@ struct PairOnDeviceView: View {
             case .advertising:
                 ProgressView()
                     .tint(WGPSTheme.mint)
-                Text("Advertising “WGPS” on this iPhone…")
+                Text(L10n.tr("pair.status.advertising_title"))
                     .font(.headline)
-                Text("Open Settings › Privacy & Security › Developer Mode › Pair with Host → WGPS.")
+                Text(L10n.tr("pair.status.advertising_body"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -184,14 +186,14 @@ struct PairOnDeviceView: View {
             case .deviceConnected:
                 ProgressView()
                     .tint(WGPSTheme.mint)
-                Text("iPhone connected")
+                Text(L10n.tr("pair.status.connected_title"))
                     .font(.headline)
-                Text("Generating your 6-digit pairing PIN…")
+                Text(L10n.tr("pair.status.connected_body"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
             case .awaitingPIN(let pin):
-                Text("Enter this 6-digit PIN in Settings")
+                Text(L10n.tr("pair.status.pin_title"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
@@ -211,7 +213,7 @@ struct PairOnDeviceView: View {
                         copiedPIN = false
                     }
                 } label: {
-                    Label(copiedPIN ? "PIN copied" : "Copy PIN", systemImage: copiedPIN ? "checkmark" : "doc.on.doc")
+                    Label(copiedPIN ? L10n.tr("pair.status.pin_copied") : L10n.tr("pair.status.copy_pin"), systemImage: copiedPIN ? "checkmark" : "doc.on.doc")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(copiedPIN ? WGPSTheme.mint : .primary)
                         .padding(.horizontal, 12)
@@ -220,7 +222,7 @@ struct PairOnDeviceView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text("Enter on the second Settings prompt (after your device passcode).")
+                Text(L10n.tr("pair.status.pin_hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -229,11 +231,11 @@ struct PairOnDeviceView: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.largeTitle)
                     .foregroundStyle(WGPSTheme.statusGood)
-                Text("Paired with WGPS")
+                Text(L10n.tr("pair.status.success_title"))
                     .font(.title3.weight(.bold))
                 Text(mode == .embedded
-                     ? "Your RPPairing file is saved securely. Next, connect LocalDevVPN."
-                     : "RPPairing file saved securely on this iPhone. Connect LocalDevVPN, then teleport.")
+                     ? L10n.tr("pair.status.success_embedded")
+                     : L10n.tr("pair.status.success_sheet"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -242,7 +244,7 @@ struct PairOnDeviceView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.largeTitle)
                     .foregroundStyle(WGPSTheme.amber)
-                Text("Pairing did not finish")
+                Text(L10n.tr("pair.status.failed_title"))
                     .font(.title3.weight(.bold))
                 Text(message)
                     .font(.footnote)
@@ -264,7 +266,7 @@ struct PairOnDeviceView: View {
                 host.acknowledgeFailure()
                 host.start(pairingStore: pairing)
             } label: {
-                Text(host.phase == .idle ? "Start pairing" : "Try again")
+                Text(host.phase == .idle ? L10n.tr("pair.action.start") : L10n.tr("common.try_again"))
                     .font(.headline)
                     .foregroundStyle(WGPSTheme.mintInk)
                     .frame(maxWidth: .infinity)
@@ -283,7 +285,7 @@ struct PairOnDeviceView: View {
                     dismiss()
                 }
             } label: {
-                Text(mode == .embedded ? "Continue to LocalDevVPN" : "Done")
+                Text(mode == .embedded ? L10n.tr("pair.action.continue_vpn") : L10n.tr("common.done"))
                     .font(.headline)
                     .foregroundStyle(WGPSTheme.mintInk)
                     .frame(maxWidth: .infinity)
@@ -304,7 +306,7 @@ struct PairOnDeviceView: View {
                 Button {
                     host.resetToIdle()
                 } label: {
-                    Text("Cancel pairing")
+                    Text(L10n.tr("pair.action.cancel"))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -319,11 +321,11 @@ struct PairOnDeviceView: View {
     private var activeHint: String {
         switch host.phase {
         case .awaitingPIN:
-            return "Type the 6-digit PIN above into the second Settings prompt."
+            return L10n.tr("pair.hint.pin")
         case .deviceConnected:
-            return "Connected — generating your 6-digit PIN…"
+            return L10n.tr("pair.hint.connected")
         default:
-            return "Waiting for Settings to connect… keep WGPS running."
+            return L10n.tr("pair.hint.waiting")
         }
     }
 }

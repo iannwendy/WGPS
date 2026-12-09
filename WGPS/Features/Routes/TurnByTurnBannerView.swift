@@ -6,6 +6,7 @@ import WGPSCore
 /// whenever a road-snapped route is actively simulating.
 struct TurnByTurnBannerView: View {
     @EnvironmentObject private var session: SpoofSession
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     var onOpenSteps: () -> Void
 
@@ -13,6 +14,7 @@ struct TurnByTurnBannerView: View {
     private let thenShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
     var body: some View {
+        let _ = appLanguageRaw
         let snapshot = session.routeSnapshot
         let useImperial = session.realism.useImperialUnits
         let isStoppedAtLight = snapshot?.phase.isStoppedAtLight ?? false
@@ -45,8 +47,8 @@ struct TurnByTurnBannerView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(showArrivedState
-                                     ? "Arrived"
-                                     : SpeedUnits.formatDistance(nav.distanceToManeuver, imperial: useImperial))
+                                     ? L10n.tr("nav.arrived")
+                                     : L10n.formatDistance(nav.distanceToManeuver, imperial: useImperial))
                                     .font(.title2.weight(.bold).monospacedDigit())
                                     .foregroundStyle(showArrivedState ? WGPSTheme.mint : .primary)
                                     .lineLimit(1)
@@ -54,7 +56,7 @@ struct TurnByTurnBannerView: View {
 
                                 if isStoppedAtLight, case .stoppedAtLight(_, let remaining) = snapshot?.phase {
                                     let secs = remaining.isFinite ? max(0, Int(ceil(remaining))) : 0
-                                    Text("Red light · \(secs)s")
+                                    Text(L10n.tr("nav.red_light_seconds", secs))
                                         .font(.caption2.weight(.bold).monospacedDigit())
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 7)
@@ -88,12 +90,12 @@ struct TurnByTurnBannerView: View {
                     .contentShape(primaryShape)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Turn-by-turn navigation. \(resolvedInstruction(for: nav.currentStep, isArrived: showArrivedState)). Tap for all directions.")
+                .accessibilityLabel(L10n.tr("nav.banner_a11y", resolvedInstruction(for: nav.currentStep, isArrived: showArrivedState)))
 
                 // Attached Secondary "Then" Sub-Pill
                 if !showArrivedState, let next = nav.nextStep {
                     HStack(spacing: 7) {
-                        Text("Then")
+                        Text(L10n.tr("common.then"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(WGPSTheme.statusMuted)
 
@@ -101,7 +103,7 @@ struct TurnByTurnBannerView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(WGPSTheme.mint)
 
-                        Text(next.instruction.isEmpty ? (next.streetName ?? "Continue") : next.instruction)
+                        Text(next.localizedInstruction.isEmpty ? (next.streetName ?? L10n.tr("common.continue")) : next.localizedInstruction)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary.opacity(0.9))
                             .lineLimit(1)
@@ -132,8 +134,8 @@ struct TurnByTurnBannerView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(isArrived
-                                 ? "Arrived"
-                                 : SpeedUnits.formatDistance(snapshot.remainingDistance, imperial: useImperial))
+                                 ? L10n.tr("nav.arrived")
+                                 : L10n.formatDistance(snapshot.remainingDistance, imperial: useImperial))
                                 .font(.title3.weight(.bold).monospacedDigit())
                                 .foregroundStyle(.primary)
                             Text(fallbackTitle)
@@ -168,19 +170,19 @@ struct TurnByTurnBannerView: View {
         if let name = session.activeRoute?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
-        return "Following road route"
+        return L10n.tr("nav.following_route")
     }
 
     private func resolvedInstruction(for step: NavigationStep, isArrived: Bool) -> String {
-        let trimmed = step.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localized = step.localizedInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         if isArrived {
             if let dest = session.routeDestinationName?.trimmingCharacters(in: .whitespacesAndNewlines), !dest.isEmpty {
                 return dest
             }
-            return trimmed.isEmpty ? "Destination reached" : trimmed
+            return localized.isEmpty ? L10n.tr("nav.destination_reached") : localized
         }
-        if !trimmed.isEmpty {
-            return trimmed
+        if !localized.isEmpty {
+            return localized
         }
         if let street = step.streetName?.trimmingCharacters(in: .whitespacesAndNewlines), !street.isEmpty {
             return street

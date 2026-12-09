@@ -12,6 +12,7 @@ struct MapHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("wgps.mapStyleIndex") private var mapStyleIndex = 0
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     @StateObject private var searchCompleter = PlaceSearchCompleter()
     @StateObject private var geocoder = ReverseGeocoder()
@@ -104,9 +105,9 @@ struct MapHomeView: View {
 
     private var mapStyleLabel: String {
         switch mapStyleIndex {
-        case 1: return "Hybrid Map"
-        case 2: return "Satellite Map"
-        default: return "Standard Map"
+        case 1: return L10n.tr("map.style.hybrid")
+        case 2: return L10n.tr("map.style.satellite")
+        default: return L10n.tr("map.style.standard")
         }
     }
 
@@ -131,15 +132,15 @@ struct MapHomeView: View {
 
     private var activeTargetName: String {
         if isAimMode {
-            return aimPlaceName ?? "Aimed location"
+            return aimPlaceName ?? L10n.tr("map.target.aimed")
         }
         if selectedPin != nil {
-            return selectedPinName ?? "Dropped pin"
+            return selectedPinName ?? L10n.tr("map.target.dropped_pin")
         }
         if session.simulated != nil {
-            return spoofedPlaceName ?? "Spoofed location"
+            return spoofedPlaceName ?? L10n.tr("map.target.spoofed")
         }
-        return "Tap map to pick a spot"
+        return L10n.tr("map.target.tap_to_pick")
     }
 
     /// True when already spoofing AND the user's selected/aimed target is > 3m away from `session.simulated`.
@@ -162,6 +163,7 @@ struct MapHomeView: View {
     }
 
     var body: some View {
+        let _ = appLanguageRaw
         ZStack {
             // MARK: - Full-Bleed MapKit Layer
             MapReader { proxy in
@@ -414,7 +416,7 @@ struct MapHomeView: View {
                                 Image(systemName: "location.north.fill")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(WGPSTheme.mint)
-                                Text("Re-center")
+                                Text(L10n.tr("map.action.recenter"))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
                             }
@@ -427,7 +429,7 @@ struct MapHomeView: View {
                         }
                         .buttonStyle(.plain)
                         .transition(.scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
-                        .accessibilityLabel("Re-center 3D navigation camera")
+                        .accessibilityLabel(L10n.tr("map.action.recenter_a11y"))
                     }
 
                     Spacer(minLength: 0)
@@ -602,15 +604,15 @@ struct MapHomeView: View {
             let anchor = session.effectiveAnchorCoordinate ?? mapCenterCoordinate
             let anchorLabel: String = {
                 if session.isSpoofing {
-                    return spoofedPlaceName ?? "Current spoof"
+                    return spoofedPlaceName ?? L10n.tr("map.target.current_spoof")
                 }
                 if session.lastRealCoordinate != nil {
-                    return "Current location"
+                    return L10n.tr("map.target.current_location")
                 }
-                return "Map center"
+                return L10n.tr("map.target.map_center")
             }()
             WaypointSearchSheet(
-                title: target == .start ? "Choose Start" : "Choose Destination",
+                title: target == .start ? L10n.tr("planner.choose_start_title") : L10n.tr("planner.choose_destination_title"),
                 anchorCoordinate: anchor,
                 anchorLabel: anchorLabel,
                 favorites: session.favorites
@@ -671,34 +673,34 @@ struct MapHomeView: View {
                 .environmentObject(session)
                 .environmentObject(pairing)
         }
-        .alert("Save Route", isPresented: $showChooserSaveAlert) {
-            TextField("Route name", text: $chooserSaveRouteName)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
+        .alert(L10n.tr("planner.save_alert_title"), isPresented: $showChooserSaveAlert) {
+            TextField(L10n.tr("planner.save_alert_placeholder"), text: $chooserSaveRouteName)
+            Button(L10n.tr("common.cancel"), role: .cancel) {}
+            Button(L10n.tr("common.save")) {
                 commitChooserSaveRoute()
             }
         } message: {
-            Text("Save this route and travel mode for one-tap replay later.")
+            Text(L10n.tr("chooser.save_alert_message"))
         }
-        .alert("Connection Lost", isPresented: Binding(
+        .alert(L10n.tr("status.alert.connection_lost"), isPresented: Binding(
             get: { droppedReasonAlert != nil },
             set: { if !$0 { droppedReasonAlert = nil } }
         )) {
             if let retryCoord = session.simulated ?? activeTargetCoordinate {
-                Button("Retry Teleport") {
+                Button(L10n.tr("status.alert.retry_teleport")) {
                     droppedReasonAlert = nil
                     performTeleport(to: retryCoord, name: spoofedPlaceName ?? activeTargetName)
                 }
             }
-            Button("Open LocalDevVPN") {
+            Button(L10n.tr("settings.tunnel.open_vpn")) {
                 droppedReasonAlert = nil
                 LocalDevVPN.openOrInstall()
             }
-            Button("Dismiss", role: .cancel) {
+            Button(L10n.tr("common.dismiss"), role: .cancel) {
                 droppedReasonAlert = nil
             }
         } message: {
-            Text(droppedReasonAlert ?? "The developer tunnel disconnected.")
+            Text(droppedReasonAlert ?? L10n.tr("status.alert.tunnel_disconnected"))
         }
     }
 
@@ -748,7 +750,7 @@ struct MapHomeView: View {
                                 HStack(spacing: 5) {
                                     Image(systemName: "doc.on.clipboard.fill")
                                         .font(.caption2.weight(.semibold))
-                                    Text("Paste coords")
+                                    Text(L10n.tr("map.search.paste_coords"))
                                         .font(.caption.weight(.semibold))
                                         .lineLimit(1)
                                 }
@@ -782,7 +784,7 @@ struct MapHomeView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(searchFocused ? WGPSTheme.mint : .secondary)
 
-            TextField("Search places or enter lat, lon", text: $searchText)
+            TextField(L10n.tr("map.search.placeholder"), text: $searchText)
                 .font(.subheadline)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -808,7 +810,7 @@ struct MapHomeView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.clipboard")
                             .font(.caption2.weight(.semibold))
-                        Text("Paste")
+                        Text(L10n.tr("common.paste"))
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(WGPSTheme.mint)
@@ -817,7 +819,7 @@ struct MapHomeView: View {
                     .background(WGPSTheme.mint.opacity(0.14), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Paste coordinates from clipboard")
+                .accessibilityLabel(L10n.tr("map.search.paste_a11y"))
             }
 
             if !searchText.isEmpty {
@@ -829,11 +831,11 @@ struct MapHomeView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(L10n.tr("map.search.clear_a11y"))
             }
 
             if searchFocused {
-                Button("Done") {
+                Button(L10n.tr("common.done")) {
                     searchFocused = false
                 }
                 .font(.subheadline.weight(.semibold))
@@ -861,7 +863,7 @@ struct MapHomeView: View {
                             .background(WGPSTheme.mint, in: Circle())
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Jump to \(CoordinateParser.formatDecimal(coord, precision: 5))")
+                            Text(L10n.tr("map.search.jump_to", CoordinateParser.formatDecimal(coord, precision: 5)))
                                 .font(.subheadline.weight(.bold).monospacedDigit())
                                 .foregroundStyle(WGPSTheme.mint)
                             Text(CoordinateParser.formatCardinals(coord))
@@ -936,7 +938,7 @@ struct MapHomeView: View {
                 } label: {
                     statusChipLabel(
                         dotColor: WGPSTheme.amber,
-                        text: "Connect LocalDevVPN",
+                        text: L10n.tr("status.connect_vpn"),
                         trailingIcon: "lock.shield.fill",
                         trailingTint: WGPSTheme.amber
                     )
@@ -945,7 +947,7 @@ struct MapHomeView: View {
             } else {
                 statusChipLabel(
                     dotColor: WGPSTheme.statusMuted,
-                    text: "Real location",
+                    text: L10n.tr("status.real_location"),
                     trailingIcon: nil,
                     trailingTint: nil
                 )
@@ -954,7 +956,7 @@ struct MapHomeView: View {
         case .connecting:
             statusChipLabel(
                 dotColor: WGPSTheme.amber,
-                text: "Connecting tunnel…",
+                text: L10n.tr("status.connecting_tunnel"),
                 trailingIcon: nil,
                 trailingTint: nil
             )
@@ -967,7 +969,7 @@ struct MapHomeView: View {
                 if let sim = session.simulated {
                     return CoordinateParser.formatDecimal(sim.geoCoordinate, precision: 4)
                 }
-                return "Active"
+                return L10n.tr("common.active")
             }()
 
             Button {
@@ -977,29 +979,29 @@ struct MapHomeView: View {
             } label: {
                 statusChipLabel(
                     dotColor: WGPSTheme.mint,
-                    text: "Spoofing · \(detail)",
+                    text: L10n.tr("status.spoofing_detail", detail),
                     trailingIcon: "doc.on.doc",
                     trailingTint: WGPSTheme.mint
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Tap to copy spoofed coordinates")
+            .accessibilityHint(L10n.tr("status.copy_spoofed_hint"))
 
         case .reconnecting(let attempt):
             statusChipLabel(
                 dotColor: WGPSTheme.amber,
-                text: "Reconnecting (attempt \(attempt))…",
+                text: L10n.tr("status.reconnecting_attempt", attempt),
                 trailingIcon: nil,
                 trailingTint: nil
             )
 
         case .dropped(let reason):
             Button {
-                droppedReasonAlert = reason.isEmpty ? "Tunnel connection dropped." : reason
+                droppedReasonAlert = reason.isEmpty ? L10n.tr("status.alert.tunnel_dropped") : reason
             } label: {
                 statusChipLabel(
                     dotColor: WGPSTheme.rose,
-                    text: "Connection lost",
+                    text: L10n.tr("status.connection_lost"),
                     trailingIcon: "exclamationmark.circle.fill",
                     trailingTint: WGPSTheme.rose
                 )
@@ -1046,8 +1048,8 @@ struct MapHomeView: View {
                 icon: isRouteChooserActive && !chooserOptions.isEmpty ? "viewfinder" : "location.fill",
                 active: isFollowing3D,
                 label: isRouteChooserActive && !chooserOptions.isEmpty
-                    ? "Fit route overview"
-                    : "Center on active location"
+                    ? L10n.tr("map.control.fit_route_a11y")
+                    : L10n.tr("map.control.center_a11y")
             ) {
                 searchFocused = false
                 if isRouteChooserActive && !chooserOptions.isEmpty {
@@ -1062,7 +1064,7 @@ struct MapHomeView: View {
             verticalControlButton(
                 icon: mapStyleIcon,
                 active: mapStyleIndex != 0,
-                label: "Cycle map style"
+                label: L10n.tr("map.control.map_style_a11y")
             ) {
                 mapStyleIndex = (mapStyleIndex + 1) % 3
                 showToast(mapStyleLabel)
@@ -1074,7 +1076,7 @@ struct MapHomeView: View {
                 verticalControlButton(
                     icon: "scope",
                     active: isAimMode,
-                    label: isAimMode ? "Exit center-pin aim mode" : "Enable center-pin aim mode"
+                    label: isAimMode ? L10n.tr("map.control.exit_aim_a11y") : L10n.tr("map.control.enable_aim_a11y")
                 ) {
                     toggleAimMode()
                 }
@@ -1086,7 +1088,7 @@ struct MapHomeView: View {
                 verticalControlButton(
                     icon: "point.topleft.down.to.point.bottomright.curvepath",
                     active: session.isRouteActive,
-                    label: session.isRouteActive ? "Open route planner" : "Choose road route"
+                    label: session.isRouteActive ? L10n.tr("map.control.route_planner_a11y") : L10n.tr("map.control.choose_route_a11y")
                 ) {
                     searchFocused = false
                     if session.isRouteActive {
@@ -1107,7 +1109,7 @@ struct MapHomeView: View {
                 verticalControlButton(
                     icon: "dot.circle.and.hand.point.up.left.fill",
                     active: session.isJoystickActive,
-                    label: session.isJoystickActive ? "Hide live joystick" : "Show live joystick"
+                    label: session.isJoystickActive ? L10n.tr("map.control.hide_joystick_a11y") : L10n.tr("map.control.show_joystick_a11y")
                 ) {
                     toggleJoystick()
                 }
@@ -1184,9 +1186,9 @@ struct MapHomeView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Copy coordinates")
+                        .accessibilityLabel(L10n.tr("map.action.copy_coords_a11y"))
                     } else {
-                        Text("Drop a pin, search, or enable Aim Mode")
+                        Text(L10n.tr("map.target.empty_hint"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1207,17 +1209,17 @@ struct MapHomeView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isStarred ? "Remove from Favorites" : "Save to Favorites")
+                    .accessibilityLabel(isStarred ? L10n.tr("map.action.remove_favorite_a11y") : L10n.tr("map.action.save_favorite_a11y"))
                 }
             }
 
             // Primary Action Row
             HStack(spacing: 8) {
-                trayUtilityIcon("bookmark.fill", label: "Places & Saved Routes") {
+                trayUtilityIcon("bookmark.fill", label: L10n.tr("map.action.places_a11y")) {
                     showPlacesSheet = true
                 }
 
-                trayUtilityIcon("gearshape.fill", label: "Settings") {
+                trayUtilityIcon("gearshape.fill", label: L10n.tr("map.action.settings_a11y")) {
                     showSettingsSheet = true
                 }
 
@@ -1226,8 +1228,10 @@ struct MapHomeView: View {
                     Button {
                         performTeleport(to: coord, name: activeTargetName)
                     } label: {
-                        Label("Move here", systemImage: "location.fill")
+                        Label(L10n.tr("map.action.move_here"), systemImage: "location.fill")
                             .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundStyle(WGPSTheme.mintInk)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -1240,7 +1244,7 @@ struct MapHomeView: View {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         session.stop()
                     } label: {
-                        Text("Stop")
+                        Text(L10n.tr("common.stop"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16)
@@ -1257,8 +1261,10 @@ struct MapHomeView: View {
                             destinationCoord: dest
                         )
                     } label: {
-                        Label("Route here", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                        Label(L10n.tr("map.action.route_here"), systemImage: "arrow.triangle.turn.up.right.diamond.fill")
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -1271,7 +1277,7 @@ struct MapHomeView: View {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         session.stop()
                     } label: {
-                        Text("Stop")
+                        Text(L10n.tr("common.stop"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 22)
@@ -1286,13 +1292,16 @@ struct MapHomeView: View {
                             performTeleport(to: coord, name: activeTargetName)
                         } else {
                             toggleAimMode()
-                            showToast("Pan map to aim, then tap Teleport")
+                            showToast(L10n.tr("map.toast.aim_hint"))
                         }
                     } label: {
-                        Label("Teleport here", systemImage: "location.north.fill")
+                        Label(L10n.tr("map.action.teleport_here"), systemImage: "location.north.fill")
                             .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                             .foregroundStyle(WGPSTheme.mintInk)
                             .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 12)
                             .background(Capsule().fill(WGPSTheme.mint))
                             .contentShape(Capsule())
@@ -1306,10 +1315,12 @@ struct MapHomeView: View {
                             destinationCoord: targetCoord
                         )
                     } label: {
-                        Label("Route here", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                        Label(L10n.tr("map.action.route_here"), systemImage: "arrow.triangle.turn.up.right.diamond.fill")
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                             .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 12)
                             .padding(.vertical, 12)
                             .background(Capsule().fill(WGPSTheme.controlFill))
                             .contentShape(Capsule())
@@ -1323,7 +1334,7 @@ struct MapHomeView: View {
                 Button {
                     enterRouteChooser(destinationName: activeTargetName, destinationCoord: coord)
                 } label: {
-                    Label("Route here from current spoof", systemImage: "arrow.triangle.turn.up.right.diamond")
+                    Label(L10n.tr("map.action.route_from_spoof"), systemImage: "arrow.triangle.turn.up.right.diamond")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(WGPSTheme.mint)
                         .frame(maxWidth: .infinity)
@@ -1398,7 +1409,7 @@ struct MapHomeView: View {
             mode: chooserMode,
             speedOverrideMPS: chooserSpeedOverrideMPS
         )
-        let labelText = SpeedUnits.formatETA(etaSec)
+        let labelText = L10n.formatETA(etaSec)
 
         return Button {
             suppressNextMapTap = true
@@ -1424,7 +1435,11 @@ struct MapHomeView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(option.title), \(labelText)\(isSelected ? ", selected" : ", tap to select")")
+        .accessibilityLabel(
+            isSelected
+                ? L10n.tr("chooser.eta_pill_selected_a11y", option.localizedTitle, labelText)
+                : L10n.tr("chooser.eta_pill_unselected_a11y", option.localizedTitle, labelText)
+        )
     }
 
     private var destinationMarker: some View {
@@ -1502,7 +1517,7 @@ struct MapHomeView: View {
 
     private func performTeleport(to coordinate: CLLocationCoordinate2D, name: String) {
         guard pairing.hasPairingFile else {
-            session.lastErrorMessage = "Pair this iPhone or import an RPPairing file in Settings before teleporting."
+            session.lastErrorMessage = L10n.tr("error.pairing_required_teleport")
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -1535,7 +1550,7 @@ struct MapHomeView: View {
             session.stopJoystick()
         } else {
             guard pairing.hasPairingFile else {
-                session.lastErrorMessage = "Pair this iPhone or import an RPPairing file in Settings before using the joystick."
+                session.lastErrorMessage = L10n.tr("error.pairing_required_joystick")
                 return
             }
             session.startJoystick(pairingPath: pairing.pairingPath)
@@ -1544,7 +1559,7 @@ struct MapHomeView: View {
 
     private func openRoutePlanner(destinationName: String?, destinationCoord: CLLocationCoordinate2D?) {
         let startTuple: (name: String, coordinate: CLLocationCoordinate2D)? = session.effectiveAnchorCoordinate.map { anchor in
-            let label = session.isSpoofing ? (spoofedPlaceName ?? "Current spoof") : "Current location"
+            let label = session.isSpoofing ? (spoofedPlaceName ?? L10n.tr("map.target.current_spoof")) : L10n.tr("map.target.current_location")
             return (label, anchor)
         }
         let destTuple: (name: String, coordinate: CLLocationCoordinate2D)? = destinationCoord.map { coord in
@@ -1580,7 +1595,7 @@ struct MapHomeView: View {
         }
 
         if let anchor = session.effectiveAnchorCoordinate {
-            let startLabel = session.isSpoofing ? (spoofedPlaceName ?? "Current spoof") : "Current location"
+            let startLabel = session.isSpoofing ? (spoofedPlaceName ?? L10n.tr("map.target.current_spoof")) : L10n.tr("map.target.current_location")
             chooserStart = (name: startLabel, coordinate: anchor)
             if let dest = resolvedDest,
                anchor.geoCoordinate.distance(to: dest.coordinate.geoCoordinate) < 5.0 {
@@ -1595,7 +1610,7 @@ struct MapHomeView: View {
             chooserStart = nil
             chooserDestination = resolvedDest
         } else {
-            chooserStart = (name: "Map center", coordinate: mapCenterCoordinate)
+            chooserStart = (name: L10n.tr("map.target.map_center"), coordinate: mapCenterCoordinate)
             chooserDestination = resolvedDest
         }
 
@@ -1706,7 +1721,7 @@ struct MapHomeView: View {
                     chooserOptions = []
                     selectedRouteOptionID = nil
                     isLoadingChooserRoutes = false
-                    chooserErrorMessage = error.localizedDescription
+                    chooserErrorMessage = L10n.localizedErrorMessage(for: error)
                 }
             }
         }
@@ -1725,7 +1740,7 @@ struct MapHomeView: View {
     private func startNavigationFromChooser(_ option: RouteOption) {
         guard option.route.coordinates.count >= 2 else { return }
         guard pairing.hasPairingFile else {
-            session.lastErrorMessage = "Pair this iPhone or import an RPPairing file in Settings before starting a route."
+            session.lastErrorMessage = L10n.tr("error.pairing_required_route")
             return
         }
 
@@ -1760,9 +1775,9 @@ struct MapHomeView: View {
             return "\(start) → \(dest)"
         }
         if !dest.isEmpty {
-            return "Route to \(dest)"
+            return L10n.tr("planner.route_to", dest)
         }
-        return "WGPS \(chooserMode.displayName) Route"
+        return L10n.tr("planner.wgps_mode_route", chooserMode.localizedName)
     }
 
     private func commitChooserSaveRoute() {
@@ -1800,7 +1815,7 @@ struct MapHomeView: View {
             let track = try RouteBuilder.parseGPX(from: url)
             let clCoords = track.coordinates.map(\.clCoordinate)
             guard clCoords.count >= 2 else {
-                session.lastErrorMessage = "GPX file needs at least 2 points."
+                session.lastErrorMessage = L10n.tr("error.gpx_min_points")
                 return
             }
             let route = RouteBuilder.buildCustomRoute(coordinates: clCoords)
@@ -1812,7 +1827,7 @@ struct MapHomeView: View {
             previewRoute = route
             routeSheetContext = RouteSheetContext(importedRoute: (title, route))
         } catch {
-            session.lastErrorMessage = error.localizedDescription
+            session.lastErrorMessage = L10n.localizedErrorMessage(for: error)
         }
     }
 
@@ -1954,7 +1969,7 @@ struct MapHomeView: View {
         clipboardCoordinate = nil
         lastClipboardChangeCount = UIPasteboard.general.changeCount
         hasClipboardText = false
-        showToast("Copied")
+        showToast(L10n.tr("common.copied"))
     }
 
     private func refreshClipboardPresence(readValue: Bool) {
@@ -1989,7 +2004,7 @@ struct MapHomeView: View {
             jumpToCoordinate(parsed)
         } else {
             clipboardCoordinate = nil
-            showToast("No coordinates in clipboard")
+            showToast(L10n.tr("map.search.no_coords_clipboard"))
         }
     }
 
@@ -2046,6 +2061,7 @@ private struct SpoofBeaconAnnotation: View {
     }
 
     var body: some View {
+        let _ = appLanguageRaw
         ZStack {
             Circle()
                 .fill(beaconColor.opacity(0.24))
@@ -2080,6 +2096,7 @@ private struct AimReticleOverlay: View {
     let coordinate: CLLocationCoordinate2D
 
     var body: some View {
+        let _ = appLanguageRaw
         ZStack {
             Circle()
                 .stroke(WGPSTheme.mint.opacity(0.75), lineWidth: 2)

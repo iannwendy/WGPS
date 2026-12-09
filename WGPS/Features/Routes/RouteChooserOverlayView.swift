@@ -48,9 +48,12 @@ struct RouteChooserTopCard: View {
     var onTapStart: () -> Void
     var onTapDestination: () -> Void
 
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
+
     private let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     var body: some View {
+        let _ = appLanguageRaw
         HStack(spacing: 11) {
             // Vertical Start → Destination route line indicator
             VStack(spacing: 3) {
@@ -79,7 +82,7 @@ struct RouteChooserTopCard: View {
                     onTapStart()
                 } label: {
                     HStack(spacing: 6) {
-                        Text(displayLabel(startName, placeholder: "Choose start…"))
+                        Text(displayLabel(startName, placeholder: L10n.tr("chooser.choose_start")))
                             .font(.subheadline.weight(hasText(startName) ? .semibold : .regular))
                             .foregroundStyle(hasText(startName) ? .primary : .secondary)
                             .lineLimit(1)
@@ -92,7 +95,7 @@ struct RouteChooserTopCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Start location: \(startName ?? "Not selected"). Tap to change.")
+                .accessibilityLabel(L10n.tr("chooser.start_a11y", startName ?? L10n.tr("common.not_selected")))
 
                 Divider()
                     .overlay(WGPSTheme.panelStroke)
@@ -102,7 +105,7 @@ struct RouteChooserTopCard: View {
                     onTapDestination()
                 } label: {
                     HStack(spacing: 6) {
-                        Text(displayLabel(destinationName, placeholder: "Choose destination…"))
+                        Text(displayLabel(destinationName, placeholder: L10n.tr("chooser.choose_destination")))
                             .font(.subheadline.weight(hasText(destinationName) ? .semibold : .regular))
                             .foregroundStyle(hasText(destinationName) ? .primary : WGPSTheme.mint)
                             .lineLimit(1)
@@ -115,7 +118,7 @@ struct RouteChooserTopCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Destination: \(destinationName ?? "Not selected"). Tap to change.")
+                .accessibilityLabel(L10n.tr("chooser.destination_a11y", destinationName ?? L10n.tr("common.not_selected")))
             }
         }
         .padding(.horizontal, 14)
@@ -162,6 +165,7 @@ struct RouteChooserOverlayView: View {
     var onClose: () -> Void
 
     @State private var showSpeedSlider = false
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     private let cardShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
@@ -183,12 +187,13 @@ struct RouteChooserOverlayView: View {
     }
 
     private var compactEndpointsSummary: String {
-        let start = shortEndpointLabel(startName, fallback: "Start")
-        let dest = shortEndpointLabel(destinationName, fallback: "Destination")
+        let start = shortEndpointLabel(startName, fallback: L10n.tr("chooser.start_label"))
+        let dest = shortEndpointLabel(destinationName, fallback: L10n.tr("chooser.destination_label"))
         return "\(start) → \(dest)"
     }
 
     var body: some View {
+        let _ = appLanguageRaw
         VStack(spacing: 11) {
             headerRow
 
@@ -253,7 +258,7 @@ struct RouteChooserOverlayView: View {
             .buttonStyle(.plain)
             .disabled(!canSwap)
             .opacity(canSwap ? 1.0 : 0.45)
-            .accessibilityLabel("Swap start and destination")
+            .accessibilityLabel(L10n.tr("chooser.swap_a11y"))
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -262,7 +267,7 @@ struct RouteChooserOverlayView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                         .font(.caption2.weight(.bold))
-                    Text("Stops / GPX")
+                    Text(L10n.tr("chooser.stops_gpx"))
                         .font(.caption2.weight(.bold))
                         .lineLimit(1)
                 }
@@ -273,7 +278,7 @@ struct RouteChooserOverlayView: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open multi-stop and GPX route planner")
+            .accessibilityLabel(L10n.tr("chooser.stops_gpx_a11y"))
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -287,7 +292,7 @@ struct RouteChooserOverlayView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close route chooser")
+            .accessibilityLabel(L10n.tr("chooser.close_a11y"))
         }
     }
 
@@ -302,12 +307,13 @@ struct RouteChooserOverlayView: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onSelectMode(mode)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: mode.sfSymbol)
                             .font(.caption.weight(.semibold))
-                        Text(mode.displayName)
+                        Text(mode.localizedName)
                             .font(.caption.weight(.bold))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(isSelected ? WGPSTheme.mintInk : .primary)
                     .frame(maxWidth: .infinity)
@@ -331,10 +337,10 @@ struct RouteChooserOverlayView: View {
                 ProgressView()
                     .tint(WGPSTheme.mint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Finding real-road routes…")
+                    Text(L10n.tr("chooser.loading_title"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("Snapping to \(selectedMode.prefersAutomobileRouting ? "roads" : "walkways") & detecting junctions")
+                    Text(selectedMode.prefersAutomobileRouting ? L10n.tr("chooser.loading_roads") : L10n.tr("chooser.loading_walkways"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -366,7 +372,7 @@ struct RouteChooserOverlayView: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onRetry()
                 } label: {
-                    Label("Retry Route", systemImage: "arrow.clockwise")
+                    Label(L10n.tr("chooser.retry_route"), systemImage: "arrow.clockwise")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(WGPSTheme.mintInk)
                         .padding(.horizontal, 14)
@@ -390,7 +396,7 @@ struct RouteChooserOverlayView: View {
                 Image(systemName: "map")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(WGPSTheme.mint)
-                Text("Select a start and destination above, or tap the map to pick a destination.")
+                Text(L10n.tr("chooser.empty_hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -425,8 +431,7 @@ struct RouteChooserOverlayView: View {
             speedOverrideMPS: speedOverrideMPS
         )
         let safeETA = etaSec.isFinite ? max(0, etaSec) : 0
-        let arrivalClock = Date().addingTimeInterval(safeETA)
-            .formatted(date: .omitted, time: .shortened)
+        let arrivalClock = L10n.formatArrivalTime(etaSeconds: safeETA)
 
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -434,15 +439,15 @@ struct RouteChooserOverlayView: View {
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(SpeedUnits.formatETA(etaSec))
+                    Text(L10n.formatETA(etaSec))
                         .font(.headline.weight(.bold).monospacedDigit())
                         .foregroundStyle(isSelected ? WGPSTheme.mint : .primary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
-                    if let badge = option.badge, !badge.isEmpty {
-                        let isFastest = badge.localizedCaseInsensitiveContains("fast")
+                    if let badge = option.localizedBadge, !badge.isEmpty {
+                        let isFastest = option.isFastestBadge
                         let badgeTint = isFastest ? WGPSTheme.mint : WGPSTheme.amber
                         Text(badge)
                             .font(.system(size: 10, weight: .bold))
@@ -460,13 +465,13 @@ struct RouteChooserOverlayView: View {
                     }
                 }
 
-                Text(option.title)
+                Text(option.localizedTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary.opacity(0.92))
                     .lineLimit(1)
 
                 HStack(spacing: 5) {
-                    Text(SpeedUnits.formatDistance(option.totalDistance, imperial: useImperial))
+                    Text(L10n.formatDistance(option.totalDistance, imperial: useImperial))
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
 
@@ -478,7 +483,9 @@ struct RouteChooserOverlayView: View {
                         Circle()
                             .fill(WGPSTheme.amber)
                             .frame(width: 5, height: 5)
-                        Text("\(option.junctionCount) \(option.junctionCount == 1 ? "jct" : "jcts")")
+                        Text(option.junctionCount == 1
+                             ? L10n.tr("chooser.junction_one", option.junctionCount)
+                             : L10n.tr("chooser.junction_many", option.junctionCount))
                             .font(.caption2.weight(.medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -540,7 +547,7 @@ struct RouteChooserOverlayView: View {
                     Circle()
                         .fill(stopsActive ? WGPSTheme.amber : WGPSTheme.statusMuted.opacity(0.6))
                         .frame(width: 7, height: 7)
-                    Text("Traffic stops")
+                    Text(L10n.tr("chooser.traffic_stops"))
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
@@ -588,7 +595,7 @@ struct RouteChooserOverlayView: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Adjust target speed")
+            .accessibilityLabel(L10n.tr("chooser.adjust_speed_a11y"))
 
             // Save Route button
             Button {
@@ -598,7 +605,7 @@ struct RouteChooserOverlayView: View {
                 HStack(spacing: 4) {
                     Image(systemName: savedBannerVisible ? "checkmark" : "bookmark.fill")
                         .font(.caption2.weight(.semibold))
-                    Text(savedBannerVisible ? "Saved" : "Save")
+                    Text(savedBannerVisible ? L10n.tr("common.saved") : L10n.tr("common.save"))
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
@@ -645,7 +652,7 @@ struct RouteChooserOverlayView: View {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 speedOverrideMPS = nil
             } label: {
-                Text(speedOverrideMPS == nil ? "Auto" : "Reset")
+                Text(speedOverrideMPS == nil ? L10n.tr("common.auto") : L10n.tr("common.reset"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(speedOverrideMPS == nil ? WGPSTheme.mint : WGPSTheme.mintInk)
                     .padding(.horizontal, 9)
@@ -673,7 +680,7 @@ struct RouteChooserOverlayView: View {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onStartNavigation(selected)
         } label: {
-            Label("Start Navigation", systemImage: "location.north.fill")
+            Label(L10n.tr("chooser.start_navigation"), systemImage: "location.north.fill")
                 .font(.headline.weight(.bold))
                 .foregroundStyle(canStartNavigation ? WGPSTheme.mintInk : .secondary)
                 .frame(maxWidth: .infinity)

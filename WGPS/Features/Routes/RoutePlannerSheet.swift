@@ -37,6 +37,7 @@ struct RoutePlannerSheet: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     let initialStart: (name: String, coordinate: CLLocationCoordinate2D)?
     let initialDestination: (name: String, coordinate: CLLocationCoordinate2D)?
@@ -120,6 +121,7 @@ struct RoutePlannerSheet: View {
     }
 
     var body: some View {
+        let _ = appLanguageRaw
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
@@ -137,18 +139,18 @@ struct RoutePlannerSheet: View {
                 .padding(.bottom, 28)
             }
             .background(WGPSTheme.background.ignoresSafeArea())
-            .navigationTitle("Route Planner")
+            .navigationTitle(L10n.tr("planner.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
+                    Button(L10n.tr("common.close")) {
                         buildTask?.cancel()
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if let route = builtRoute {
-                        Button("Start") {
+                        Button(L10n.tr("common.start")) {
                             startRoute(route)
                         }
                         .fontWeight(.bold)
@@ -192,17 +194,17 @@ struct RoutePlannerSheet: View {
                         importGPX(from: url)
                     }
                 case .failure(let error):
-                    buildError = error.localizedDescription
+                    buildError = L10n.localizedErrorMessage(for: error)
                 }
             }
-            .alert("Save Route", isPresented: $showSaveAlert) {
-                TextField("Route name", text: $saveRouteName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
+            .alert(L10n.tr("planner.save_alert_title"), isPresented: $showSaveAlert) {
+                TextField(L10n.tr("planner.save_alert_placeholder"), text: $saveRouteName)
+                Button(L10n.tr("common.cancel"), role: .cancel) {}
+                Button(L10n.tr("common.save")) {
                     commitSaveRoute()
                 }
             } message: {
-                Text("Save these stops and travel mode for one-tap replay later.")
+                Text(L10n.tr("planner.save_alert_message"))
             }
         }
     }
@@ -212,7 +214,7 @@ struct RoutePlannerSheet: View {
     private var waypointsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Stops", systemImage: "map")
+                Label(L10n.tr("planner.stops"), systemImage: "map")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -222,7 +224,7 @@ struct RoutePlannerSheet: View {
                     isFromCustomGPX = false
                     scheduleRouteBuild()
                 } label: {
-                    Label("Swap", systemImage: "arrow.up.arrow.down")
+                    Label(L10n.tr("common.swap"), systemImage: "arrow.up.arrow.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(WGPSTheme.mint)
                         .padding(.horizontal, 10)
@@ -250,7 +252,7 @@ struct RoutePlannerSheet: View {
                 waypoints.insert(newStop, at: insertIdx)
                 editingWaypointID = newStop.id
             } label: {
-                Label("Add Stop", systemImage: "plus.circle.fill")
+                Label(L10n.tr("planner.add_stop"), systemImage: "plus.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(WGPSTheme.mint)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,7 +268,12 @@ struct RoutePlannerSheet: View {
         let isStart = index == 0
         let isEnd = index == total - 1
         let dotColor: Color = isStart ? WGPSTheme.mint : (isEnd ? WGPSTheme.rose : WGPSTheme.amber)
-        let roleLabel = isStart ? "Start" : (isEnd ? "Destination" : "Stop \(index)")
+        let roleLabel = isStart
+            ? L10n.tr("chooser.start_label")
+            : (isEnd ? L10n.tr("chooser.destination_label") : L10n.tr("planner.stop_numbered", index))
+        let placeholderText = isStart
+            ? L10n.tr("chooser.choose_start")
+            : (isEnd ? L10n.tr("chooser.choose_destination") : L10n.tr("planner.choose_stop_placeholder", index))
 
         return HStack(spacing: 10) {
             Circle()
@@ -288,7 +295,7 @@ struct RoutePlannerSheet: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                     } else {
-                        Text(isStart ? "Choose start…" : "Choose \(roleLabel.lowercased())…")
+                        Text(placeholderText)
                             .font(.subheadline)
                             .foregroundStyle(.tertiary)
                     }
@@ -316,7 +323,7 @@ struct RoutePlannerSheet: View {
                                 .background(WGPSTheme.controlFill, in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Move \(roleLabel) up")
+                        .accessibilityLabel(L10n.tr("planner.move_up_a11y", roleLabel))
                     }
 
                     if index < total - 1 {
@@ -334,7 +341,7 @@ struct RoutePlannerSheet: View {
                                 .background(WGPSTheme.controlFill, in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Move \(roleLabel) down")
+                        .accessibilityLabel(L10n.tr("planner.move_down_a11y", roleLabel))
                     }
 
                     if !isStart && !isEnd {
@@ -351,7 +358,7 @@ struct RoutePlannerSheet: View {
                                 .frame(width: 24, height: 24)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(roleLabel)")
+                        .accessibilityLabel(L10n.tr("planner.remove_stop_a11y", roleLabel))
                     }
                 }
             }
@@ -362,7 +369,7 @@ struct RoutePlannerSheet: View {
 
     private var modePickerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Travel Mode")
+            Text(L10n.tr("planner.travel_mode"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
@@ -376,8 +383,10 @@ struct RoutePlannerSheet: View {
                         VStack(spacing: 5) {
                             Image(systemName: mode.sfSymbol)
                                 .font(.body.weight(.semibold))
-                            Text(mode.displayName)
+                            Text(mode.localizedName)
                                 .font(.caption.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             Text(SpeedUnits.formatSpeed(mode.defaultSpeedMPS, imperial: useImperial))
                                 .font(.system(size: 10, weight: .medium).monospacedDigit())
                                 .opacity(selected ? 0.85 : 0.65)
@@ -410,7 +419,7 @@ struct RoutePlannerSheet: View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .tint(WGPSTheme.mint)
-                    Text("Snapping route to roads & detecting junctions…")
+                    Text(L10n.tr("planner.building"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -419,20 +428,20 @@ struct RoutePlannerSheet: View {
             } else if let route = builtRoute {
                 HStack(spacing: 0) {
                     previewMetric(
-                        value: SpeedUnits.formatDistance(route.totalDistance, imperial: useImperial),
-                        label: "Distance",
+                        value: L10n.formatDistance(route.totalDistance, imperial: useImperial),
+                        label: L10n.tr("planner.distance"),
                         tint: .primary
                     )
                     Rectangle().fill(WGPSTheme.panelStroke).frame(width: 1, height: 28)
                     previewMetric(
-                        value: SpeedUnits.formatETA(estimatedDurationSeconds),
-                        label: "Est. Time",
+                        value: L10n.formatETA(estimatedDurationSeconds),
+                        label: L10n.tr("planner.est_time"),
                         tint: WGPSTheme.mint
                     )
                     Rectangle().fill(WGPSTheme.panelStroke).frame(width: 1, height: 28)
                     previewMetric(
                         value: "\(junctionCount)",
-                        label: junctionCount == 1 ? "Junction" : "Junctions",
+                        label: junctionCount == 1 ? L10n.tr("planner.junction_one") : L10n.tr("planner.junction_many"),
                         tint: WGPSTheme.amber
                     )
                 }
@@ -442,7 +451,7 @@ struct RoutePlannerSheet: View {
                         Image(systemName: "doc.text.fill")
                             .font(.caption)
                             .foregroundStyle(WGPSTheme.mint)
-                        Text("GPX track: \(customRouteName)")
+                        Text(L10n.tr("planner.gpx_track", customRouteName))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -455,7 +464,7 @@ struct RoutePlannerSheet: View {
                         saveRouteName = suggestedRouteName()
                         showSaveAlert = true
                     } label: {
-                        Label(savedBannerVisible ? "Saved" : "Save Route", systemImage: savedBannerVisible ? "checkmark" : "bookmark.fill")
+                        Label(savedBannerVisible ? L10n.tr("common.saved") : L10n.tr("planner.save_route"), systemImage: savedBannerVisible ? "checkmark" : "bookmark.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(savedBannerVisible ? WGPSTheme.mint : .primary)
                             .padding(.horizontal, 16)
@@ -468,7 +477,7 @@ struct RoutePlannerSheet: View {
                     Button {
                         startRoute(route)
                     } label: {
-                        Label("Start Route", systemImage: "play.fill")
+                        Label(L10n.tr("planner.start_route"), systemImage: "play.fill")
                             .font(.headline)
                             .foregroundStyle(WGPSTheme.mintInk)
                             .frame(maxWidth: .infinity)
@@ -492,7 +501,7 @@ struct RoutePlannerSheet: View {
                 HStack(spacing: 10) {
                     Image(systemName: "road.lanes")
                         .foregroundStyle(WGPSTheme.mint)
-                    Text("Pick at least a Start and Destination to snap a road route and detect traffic junctions.")
+                    Text(L10n.tr("planner.empty_hint"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -536,14 +545,14 @@ struct RoutePlannerSheet: View {
         )
 
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Realism Controls")
+            Text(L10n.tr("planner.realism_controls"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
             // Speed Slider + Auto Reset
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Target Speed")
+                    Text(L10n.tr("planner.target_speed"))
                         .font(.subheadline.weight(.medium))
                     Spacer()
                     Text(SpeedUnits.formatSpeed(effectiveCruiseMPS, imperial: useImperial))
@@ -554,7 +563,7 @@ struct RoutePlannerSheet: View {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         localSpeedOverrideMPS = nil
                     } label: {
-                        Text(localSpeedOverrideMPS == nil ? "Auto" : "Reset Auto")
+                        Text(localSpeedOverrideMPS == nil ? L10n.tr("common.auto") : L10n.tr("common.reset_auto"))
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(localSpeedOverrideMPS == nil ? WGPSTheme.mint : WGPSTheme.mintInk)
                             .padding(.horizontal, 8)
@@ -589,11 +598,11 @@ struct RoutePlannerSheet: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Traffic stops")
+                    Text(L10n.tr("chooser.traffic_stops"))
                         .font(.subheadline.weight(.medium))
                     Text(selectedMode.supportsTrafficStops
-                         ? "Braking & red-light waits at detected junctions"
-                         : "Applies to Cycle & Drive modes")
+                         ? L10n.tr("planner.traffic_stops_detail")
+                         : L10n.tr("planner.traffic_stops_unavailable"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -603,7 +612,7 @@ struct RoutePlannerSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Pace variation")
+                    Text(L10n.tr("planner.pace_variation"))
                         .font(.subheadline.weight(.medium))
                     Spacer()
                     Text("\(Int((localRealism.paceVariation * 100).rounded()))%")
@@ -614,11 +623,11 @@ struct RoutePlannerSheet: View {
                     .tint(WGPSTheme.mint)
             }
 
-            Toggle("GPS micro-drift", isOn: $localRealism.movingDriftEnabled)
+            Toggle(L10n.tr("planner.gps_micro_drift"), isOn: $localRealism.movingDriftEnabled)
                 .font(.subheadline.weight(.medium))
                 .tint(WGPSTheme.mint)
 
-            Toggle("Loop route", isOn: $localRealism.loopRoute)
+            Toggle(L10n.tr("planner.loop_route"), isOn: $localRealism.loopRoute)
                 .font(.subheadline.weight(.medium))
                 .tint(WGPSTheme.mint)
         }
@@ -633,7 +642,7 @@ struct RoutePlannerSheet: View {
             Button {
                 showGPXImporter = true
             } label: {
-                Label("Import GPX", systemImage: "square.and.arrow.down")
+                Label(L10n.tr("planner.import_gpx"), systemImage: "square.and.arrow.down")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity)
@@ -645,7 +654,7 @@ struct RoutePlannerSheet: View {
 
             if let exportURL = exportedGPXURL {
                 ShareLink(item: exportURL) {
-                    Label("Export GPX", systemImage: "square.and.arrow.up")
+                    Label(L10n.tr("planner.export_gpx"), systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(WGPSTheme.mint)
                         .frame(maxWidth: .infinity)
@@ -656,7 +665,7 @@ struct RoutePlannerSheet: View {
                 .buttonStyle(.plain)
             } else {
                 Button {} label: {
-                    Label("Export GPX", systemImage: "square.and.arrow.up")
+                    Label(L10n.tr("planner.export_gpx"), systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -676,7 +685,7 @@ struct RoutePlannerSheet: View {
 
     private var savedRoutesCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Saved Routes")
+            Text(L10n.tr("planner.saved_routes"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
@@ -698,7 +707,7 @@ struct RoutePlannerSheet: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
-                                    Text("\(saved.mode.displayName) · \(saved.waypoints.count) stops")
+                                    Text(L10n.tr("planner.saved_route_meta", saved.mode.localizedName, saved.waypoints.count))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -718,7 +727,7 @@ struct RoutePlannerSheet: View {
                                 .background(WGPSTheme.controlFill, in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Delete \(saved.name)")
+                        .accessibilityLabel(L10n.tr("planner.delete_route_a11y", saved.name))
                     }
                     .padding(10)
                     .background(WGPSTheme.controlFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -744,7 +753,7 @@ struct RoutePlannerSheet: View {
             let firstCoord = imported.route.coordinates.first?.clCoordinate
             let lastCoord = imported.route.coordinates.last?.clCoordinate
             waypoints = [
-                WaypointDraft(name: "GPX Start", coordinate: firstCoord),
+                WaypointDraft(name: L10n.tr("planner.gpx_start"), coordinate: firstCoord),
                 WaypointDraft(name: imported.name, coordinate: lastCoord)
             ]
             refreshExportableGPX(for: imported.route)
@@ -760,7 +769,7 @@ struct RoutePlannerSheet: View {
         if let initialStart {
             startDraft = WaypointDraft(name: initialStart.name, coordinate: initialStart.coordinate)
         } else if let anchor = session.effectiveAnchorCoordinate {
-            startDraft = WaypointDraft(name: "Current location", coordinate: anchor)
+            startDraft = WaypointDraft(name: L10n.tr("map.target.current_location"), coordinate: anchor)
         } else {
             startDraft = WaypointDraft(name: "")
         }
@@ -846,7 +855,7 @@ struct RoutePlannerSheet: View {
                     builtRoute = nil
                     previewRoute = nil
                     exportedGPXURL = nil
-                    buildError = error.localizedDescription
+                    buildError = L10n.localizedErrorMessage(for: error)
                 }
             }
         }
@@ -857,7 +866,7 @@ struct RoutePlannerSheet: View {
             let track = try RouteBuilder.parseGPX(from: url)
             let clCoords = track.coordinates.map(\.clCoordinate)
             guard clCoords.count >= 2 else {
-                buildError = "GPX file needs at least 2 points to form a route."
+                buildError = L10n.tr("error.gpx_min_points_route")
                 return
             }
             let route = RouteBuilder.buildCustomRoute(coordinates: clCoords)
@@ -868,13 +877,13 @@ struct RoutePlannerSheet: View {
             builtRoute = route
             previewRoute = route
             waypoints = [
-                WaypointDraft(name: "GPX Start", coordinate: clCoords.first),
+                WaypointDraft(name: L10n.tr("planner.gpx_start"), coordinate: clCoords.first),
                 WaypointDraft(name: label, coordinate: clCoords.last)
             ]
             refreshExportableGPX(for: route)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
-            buildError = error.localizedDescription
+            buildError = L10n.localizedErrorMessage(for: error)
         }
     }
 
@@ -906,9 +915,9 @@ struct RoutePlannerSheet: View {
             return "\(first) → \(last)"
         }
         if !last.isEmpty {
-            return "Route to \(last)"
+            return L10n.tr("planner.route_to", last)
         }
-        return "WGPS \(selectedMode.displayName) Route"
+        return L10n.tr("planner.wgps_mode_route", selectedMode.localizedName)
     }
 
     private func commitSaveRoute() {
@@ -941,7 +950,7 @@ struct RoutePlannerSheet: View {
 
     private func startRoute(_ route: SimulatedRoute) {
         guard pairing.hasPairingFile else {
-            session.lastErrorMessage = "Pair this iPhone or import an RPPairing file in Settings before starting a route."
+            session.lastErrorMessage = L10n.tr("error.pairing_required_route")
             dismiss()
             return
         }
@@ -974,10 +983,10 @@ struct RoutePlannerSheet: View {
     }
 
     private func waypointRoleTitle(for id: UUID) -> String {
-        guard let idx = waypoints.firstIndex(where: { $0.id == id }) else { return "Pick Stop" }
-        if idx == 0 { return "Choose Start" }
-        if idx == waypoints.count - 1 { return "Choose Destination" }
-        return "Choose Stop \(idx)"
+        guard let idx = waypoints.firstIndex(where: { $0.id == id }) else { return L10n.tr("planner.pick_stop") }
+        if idx == 0 { return L10n.tr("planner.choose_start_title") }
+        if idx == waypoints.count - 1 { return L10n.tr("planner.choose_destination_title") }
+        return L10n.tr("planner.choose_stop_title", idx)
     }
 }
 
@@ -986,11 +995,12 @@ struct RoutePlannerSheet: View {
 struct WaypointSearchSheet: View {
     let title: String
     let anchorCoordinate: CLLocationCoordinate2D?
-    var anchorLabel: String = "Current location"
+    var anchorLabel: String? = nil
     let favorites: [SavedPlace]
     var onSelect: (String, CLLocationCoordinate2D) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
     @StateObject private var completer = PlaceSearchCompleter()
     @State private var query = ""
     @FocusState private var isFocused: Bool
@@ -999,14 +1009,20 @@ struct WaypointSearchSheet: View {
         CoordinateParser.parse(query)
     }
 
+    private var resolvedAnchorLabel: String {
+        let trimmed = anchorLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? L10n.tr("map.target.current_location") : trimmed
+    }
+
     var body: some View {
+        let _ = appLanguageRaw
         NavigationStack {
             List {
                 Section {
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
-                        TextField("Search place or enter lat, lon", text: $query)
+                        TextField(L10n.tr("planner.search.placeholder"), text: $query)
                             .focused($isFocused)
                             .autocorrectionDisabled()
                             .submitLabel(.search)
@@ -1034,7 +1050,7 @@ struct WaypointSearchSheet: View {
                 }
 
                 if let coord = parsedCoordinate {
-                    Section("Coordinates") {
+                    Section(L10n.tr("planner.search.coordinates")) {
                         Button {
                             selectCoordinate(coord)
                         } label: {
@@ -1042,7 +1058,7 @@ struct WaypointSearchSheet: View {
                                 Image(systemName: "scope")
                                     .foregroundStyle(WGPSTheme.mint)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Use \(CoordinateParser.formatDecimal(coord, precision: 5))")
+                                    Text(L10n.tr("planner.search.use_coord", CoordinateParser.formatDecimal(coord, precision: 5)))
                                         .font(.subheadline.weight(.semibold).monospacedDigit())
                                         .foregroundStyle(WGPSTheme.mint)
                                     Text(CoordinateParser.formatCardinals(coord))
@@ -1055,7 +1071,7 @@ struct WaypointSearchSheet: View {
                 }
 
                 if !query.isEmpty && !completer.results.isEmpty {
-                    Section("Places") {
+                    Section(L10n.tr("planner.search.places")) {
                         ForEach(completer.results.prefix(8), id: \.self) { completion in
                             Button {
                                 resolve(completion)
@@ -1077,18 +1093,18 @@ struct WaypointSearchSheet: View {
 
                 if query.isEmpty {
                     if let anchor = anchorCoordinate {
-                        Section("Quick Pick") {
+                        Section(L10n.tr("planner.search.quick_pick")) {
                             Button {
-                                onSelect(anchorLabel, anchor)
+                                onSelect(resolvedAnchorLabel, anchor)
                             } label: {
-                                Label("Use \(anchorLabel.lowercased())", systemImage: "location.fill")
+                                Label(L10n.tr("planner.search.use_coord", resolvedAnchorLabel), systemImage: "location.fill")
                                     .foregroundStyle(WGPSTheme.mint)
                             }
                         }
                     }
 
                     if !favorites.isEmpty {
-                        Section("Favorites") {
+                        Section(L10n.tr("planner.search.favorites")) {
                             ForEach(favorites.prefix(8)) { fav in
                                 Button {
                                     onSelect(fav.name, fav.coordinate)
@@ -1115,7 +1131,7 @@ struct WaypointSearchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L10n.tr("common.cancel")) { dismiss() }
                 }
             }
             .onAppear {

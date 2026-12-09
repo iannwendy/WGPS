@@ -11,11 +11,20 @@ struct PlacesSheetView: View {
         case routes = "Saved Routes"
 
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .favorites: return L10n.tr("places.tab.favorites")
+            case .recents: return L10n.tr("places.tab.recents")
+            case .routes: return L10n.tr("places.tab.routes")
+            }
+        }
     }
 
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     var onSelectPlace: (SavedPlace) -> Void
     var onRouteToPlace: (SavedPlace) -> Void
@@ -26,11 +35,12 @@ struct PlacesSheetView: View {
     @State private var renameText = ""
 
     var body: some View {
+        let _ = appLanguageRaw
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Library", selection: $selectedTab) {
+                Picker(L10n.tr("places.library"), selection: $selectedTab) {
                     ForEach(Tab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.title).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -50,37 +60,37 @@ struct PlacesSheetView: View {
                 }
                 .listStyle(.insetGrouped)
             }
-            .navigationTitle("Places")
+            .navigationTitle(L10n.tr("places.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if selectedTab == .recents && !session.recents.isEmpty {
-                        Button("Clear", role: .destructive) {
+                        Button(L10n.tr("common.clear"), role: .destructive) {
                             session.clearRecents()
                         }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button(L10n.tr("common.done")) { dismiss() }
                         .foregroundStyle(WGPSTheme.mint)
                 }
             }
-            .alert("Rename Favorite", isPresented: Binding(
+            .alert(L10n.tr("places.rename_title"), isPresented: Binding(
                 get: { placeToRename != nil },
                 set: { if !$0 { placeToRename = nil } }
             )) {
-                TextField("Name", text: $renameText)
-                Button("Cancel", role: .cancel) {
+                TextField(L10n.tr("common.name"), text: $renameText)
+                Button(L10n.tr("common.cancel"), role: .cancel) {
                     placeToRename = nil
                 }
-                Button("Save") {
+                Button(L10n.tr("common.save")) {
                     if let place = placeToRename {
                         session.renameFavorite(place, to: renameText)
                     }
                     placeToRename = nil
                 }
             } message: {
-                Text("Choose a name you’ll recognize later.")
+                Text(L10n.tr("places.rename_message"))
             }
         }
     }
@@ -92,8 +102,8 @@ struct PlacesSheetView: View {
         if session.favorites.isEmpty {
             emptyState(
                 icon: "star",
-                title: "No Favorites Yet",
-                detail: "Tap the Star icon on any map pin or spoofed spot to save it here."
+                title: L10n.tr("places.empty.favorites_title"),
+                detail: L10n.tr("places.empty.favorites_detail")
             )
         } else {
             Section {
@@ -103,13 +113,13 @@ struct PlacesSheetView: View {
                             Button(role: .destructive) {
                                 session.removeFavorite(place)
                             } label: {
-                                Label("Delete", systemImage: "trash.fill")
+                                Label(L10n.tr("common.delete"), systemImage: "trash.fill")
                             }
                             Button {
                                 placeToRename = place
                                 renameText = place.name
                             } label: {
-                                Label("Rename", systemImage: "pencil")
+                                Label(L10n.tr("common.rename"), systemImage: "pencil")
                             }
                             .tint(.gray)
                         }
@@ -125,8 +135,8 @@ struct PlacesSheetView: View {
         if session.recents.isEmpty {
             emptyState(
                 icon: "clock",
-                title: "No Recent Teleports",
-                detail: "Places you teleport to will appear here automatically."
+                title: L10n.tr("places.empty.recents_title"),
+                detail: L10n.tr("places.empty.recents_detail")
             )
         } else {
             Section {
@@ -136,7 +146,7 @@ struct PlacesSheetView: View {
                             Button(role: .destructive) {
                                 session.removeRecent(place)
                             } label: {
-                                Label("Delete", systemImage: "trash.fill")
+                                Label(L10n.tr("common.delete"), systemImage: "trash.fill")
                             }
                         }
                 }
@@ -151,8 +161,8 @@ struct PlacesSheetView: View {
         if session.savedRoutes.isEmpty {
             emptyState(
                 icon: "point.topleft.down.to.point.bottomright.curvepath",
-                title: "No Saved Routes",
-                detail: "Build a multi-stop route in Route Planner and tap Save Route for one-tap replay."
+                title: L10n.tr("places.empty.routes_title"),
+                detail: L10n.tr("places.empty.routes_detail")
             )
         } else {
             Section {
@@ -175,7 +185,7 @@ struct PlacesSheetView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
-                                Text("\(route.mode.displayName) · \(route.waypoints.count) stops")
+                                Text(L10n.tr("planner.saved_route_meta", route.mode.localizedName, route.waypoints.count))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -194,7 +204,7 @@ struct PlacesSheetView: View {
                         Button(role: .destructive) {
                             session.removeSavedRoute(route.id)
                         } label: {
-                            Label("Delete", systemImage: "trash.fill")
+                            Label(L10n.tr("common.delete"), systemImage: "trash.fill")
                         }
                     }
                 }
@@ -236,7 +246,7 @@ struct PlacesSheetView: View {
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isStarred ? "Remove favorite" : "Add favorite")
+            .accessibilityLabel(isStarred ? L10n.tr("places.remove_favorite_a11y") : L10n.tr("places.add_favorite_a11y"))
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -249,7 +259,7 @@ struct PlacesSheetView: View {
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Route to \(place.name)")
+            .accessibilityLabel(L10n.tr("places.route_to_a11y", place.name))
         }
         .padding(.vertical, 2)
     }

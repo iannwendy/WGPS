@@ -14,21 +14,23 @@ struct StepsListSheet: View {
     let useImperial: Bool
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     private var headerTitle: String {
         if let dest = destinationName?.trimmingCharacters(in: .whitespacesAndNewlines), !dest.isEmpty {
             return dest
         }
         let trimmedRoute = routeName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedRoute.isEmpty ? "Route Directions" : trimmedRoute
+        return trimmedRoute.isEmpty ? L10n.tr("nav.route_directions") : trimmedRoute
     }
 
     private var arrivalClockString: String? {
         guard let eta = etaSeconds, eta.isFinite, eta >= 0 else { return nil }
-        return Date().addingTimeInterval(eta).formatted(date: .omitted, time: .shortened)
+        return L10n.formatArrivalTime(etaSeconds: eta)
     }
 
     var body: some View {
+        let _ = appLanguageRaw
         NavigationStack {
             Group {
                 if steps.isEmpty {
@@ -63,11 +65,11 @@ struct StepsListSheet: View {
                 }
             }
             .background(WGPSTheme.background.ignoresSafeArea())
-            .navigationTitle("Directions")
+            .navigationTitle(L10n.tr("nav.directions_title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button(L10n.tr("common.done")) { dismiss() }
                         .fontWeight(.semibold)
                         .foregroundStyle(WGPSTheme.mint)
                 }
@@ -89,7 +91,7 @@ struct StepsListSheet: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text("\(steps.count) \(steps.count == 1 ? "step" : "steps")")
+                Text(steps.count == 1 ? L10n.tr("nav.step_one", steps.count) : L10n.tr("nav.step_many", steps.count))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(WGPSTheme.mint)
                     .padding(.horizontal, 9)
@@ -99,20 +101,20 @@ struct StepsListSheet: View {
 
             HStack(spacing: 14) {
                 Label(
-                    SpeedUnits.formatDistance(remainingDistance ?? totalDistance, imperial: useImperial),
+                    L10n.formatDistance(remainingDistance ?? totalDistance, imperial: useImperial),
                     systemImage: "road.lanes"
                 )
                 .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.secondary)
 
                 if let eta = etaSeconds, eta.isFinite {
-                    Label(SpeedUnits.formatETA(eta), systemImage: "clock")
+                    Label(L10n.formatETA(eta), systemImage: "clock")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
 
                 if let clock = arrivalClockString {
-                    Text("Arrive \(clock)")
+                    Text(L10n.tr("nav.arrive_at", clock))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(WGPSTheme.mint)
                 }
@@ -142,7 +144,8 @@ struct StepsListSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(step.instruction.isEmpty ? (step.streetName ?? "Continue") : step.instruction)
+                let localizedText = step.localizedInstruction
+                Text(localizedText.isEmpty ? (step.streetName ?? L10n.tr("common.continue")) : localizedText)
                     .font(.subheadline.weight(isCurrent ? .bold : .medium))
                     .foregroundStyle(isCompleted ? .secondary : .primary)
                     .lineLimit(2)
@@ -151,29 +154,29 @@ struct StepsListSheet: View {
                 HStack(spacing: 8) {
                     if isCurrent, let countdown = distanceToCurrentManeuver {
                         if isArrive && countdown < 4.0 {
-                            Text("Arrived")
+                            Text(L10n.tr("nav.arrived"))
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(WGPSTheme.mint)
                         } else {
                             Text(countdown < 5.0
-                                 ? "Now"
-                                 : "In \(SpeedUnits.formatDistance(countdown, imperial: useImperial))")
+                                 ? L10n.tr("common.now")
+                                 : L10n.tr("nav.in_distance", L10n.formatDistance(countdown, imperial: useImperial)))
                                 .font(.caption.weight(.bold).monospacedDigit())
                                 .foregroundStyle(WGPSTheme.mint)
                         }
                     } else if isArrive {
-                        Text("Destination")
+                        Text(L10n.tr("chooser.destination_label"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(isCompleted ? .secondary : WGPSTheme.mint)
                     } else if step.stepDistance > 0 {
-                        Text(SpeedUnits.formatDistance(step.stepDistance, imperial: useImperial))
+                        Text(L10n.formatDistance(step.stepDistance, imperial: useImperial))
                             .font(.caption.weight(.medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
 
                     if let street = step.streetName,
                        !street.isEmpty,
-                       !step.instruction.localizedCaseInsensitiveContains(street) {
+                       !localizedText.localizedCaseInsensitiveContains(street) {
                         Text("· \(street)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -185,7 +188,7 @@ struct StepsListSheet: View {
 
             if isCurrent {
                 let arrivedNow = isArrive && (distanceToCurrentManeuver ?? 0) < 4.0
-                Text(arrivedNow ? "Arrived" : "Next")
+                Text(arrivedNow ? L10n.tr("nav.arrived") : L10n.tr("common.next"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(WGPSTheme.mintInk)
                     .padding(.horizontal, 8)
@@ -244,9 +247,9 @@ struct StepsListSheet: View {
             Image(systemName: "arrow.triangle.turn.up.right.diamond")
                 .font(.largeTitle)
                 .foregroundStyle(WGPSTheme.mint.opacity(0.8))
-            Text("No Step-by-Step Directions")
+            Text(L10n.tr("nav.no_steps_title"))
                 .font(.headline)
-            Text("Turn-by-turn steps appear automatically for road-snapped routes and multi-turn GPX tracks.")
+            Text(L10n.tr("nav.no_steps_detail"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

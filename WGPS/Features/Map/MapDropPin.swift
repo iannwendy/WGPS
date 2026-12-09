@@ -12,11 +12,14 @@ struct MapDropPin: View {
     var onDragMoved: (CGPoint) -> Void
     var onDragEnded: () -> Void
 
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
+
     var body: some View {
+        let _ = appLanguageRaw
         VStack(spacing: 6) {
             if selected && !isDragging {
                 Button(action: onRemove) {
-                    Label("Remove Pin", systemImage: "trash.fill")
+                    Label(L10n.tr("map.pin.remove"), systemImage: "trash.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(WGPSTheme.rose)
                         .padding(.horizontal, 12)
@@ -57,8 +60,8 @@ struct MapDropPin: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.78), value: selected)
         .animation(.easeOut(duration: 0.15), value: isDragging)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(selected ? "Selected pin" : "Target map pin")
-        .accessibilityHint("Tap to remove. Touch and hold to drag to a new location.")
+        .accessibilityLabel(selected ? L10n.tr("map.pin.selected_a11y") : L10n.tr("map.pin.target_a11y"))
+        .accessibilityHint(L10n.tr("map.pin.drag_hint_a11y"))
     }
 
     private var dragGesture: some Gesture {

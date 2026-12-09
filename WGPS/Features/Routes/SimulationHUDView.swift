@@ -6,6 +6,7 @@ import WGPSCore
 struct SimulationHUDView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     @Binding var isFollowing3D: Bool
     var onToggleFollow3D: (() -> Void)?
@@ -15,6 +16,7 @@ struct SimulationHUDView: View {
     private let cardShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
     var body: some View {
+        let _ = appLanguageRaw
         if let snapshot = session.routeSnapshot {
             let useImperial = session.realism.useImperialUnits
 
@@ -51,8 +53,8 @@ struct SimulationHUDView: View {
                     dividerBar
 
                     telemetryCell(
-                        value: SpeedUnits.formatDistance(snapshot.remainingDistance, imperial: useImperial),
-                        label: "Remaining",
+                        value: L10n.formatDistance(snapshot.remainingDistance, imperial: useImperial),
+                        label: L10n.tr("hud.remaining"),
                         valueColor: .primary,
                         large: false
                     )
@@ -60,8 +62,8 @@ struct SimulationHUDView: View {
                     dividerBar
 
                     telemetryCell(
-                        value: SpeedUnits.formatETA(snapshot.etaSeconds),
-                        label: "ETA",
+                        value: L10n.formatETA(snapshot.etaSeconds),
+                        label: L10n.tr("hud.eta"),
                         valueColor: .primary,
                         large: false
                     )
@@ -70,7 +72,7 @@ struct SimulationHUDView: View {
 
                     telemetryCell(
                         value: arrivalClockText(for: snapshot),
-                        label: snapshot.phase == .arrived ? "Done" : "Arrival",
+                        label: snapshot.phase == .arrived ? L10n.tr("common.done") : L10n.tr("hud.arrival"),
                         valueColor: snapshot.phase == .arrived ? WGPSTheme.mint : .primary,
                         large: false
                     )
@@ -98,12 +100,13 @@ struct SimulationHUDView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             session.switchTravelMode(mode)
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4) {
                                 Image(systemName: mode.sfSymbol)
                                     .font(.caption.weight(.semibold))
-                                Text(mode.displayName)
+                                Text(mode.localizedName)
                                     .font(.caption.weight(.semibold))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
                             .foregroundStyle(selected ? WGPSTheme.mintInk : .primary)
                             .frame(maxWidth: .infinity)
@@ -133,7 +136,7 @@ struct SimulationHUDView: View {
                                 onToggleFollow3D?()
                             }
                         } label: {
-                            Label("Replay", systemImage: "arrow.counterclockwise")
+                            Label(L10n.tr("hud.replay"), systemImage: "arrow.counterclockwise")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(WGPSTheme.mintInk)
                                 .frame(maxWidth: .infinity)
@@ -152,7 +155,7 @@ struct SimulationHUDView: View {
                             }
                         } label: {
                             Label(
-                                session.isRoutePaused ? "Resume" : "Pause",
+                                session.isRoutePaused ? L10n.tr("hud.resume") : L10n.tr("hud.pause"),
                                 systemImage: session.isRoutePaused ? "play.fill" : "pause.fill"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -174,7 +177,7 @@ struct SimulationHUDView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: isFollowing3D ? "location.north.line.fill" : "location.north.line")
-                            Text("3D")
+                            Text(L10n.tr("common.3d"))
                         }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isFollowing3D ? WGPSTheme.mintInk : .primary)
@@ -186,14 +189,14 @@ struct SimulationHUDView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isFollowing3D ? "Disable 3D follow camera" : "Enable 3D follow camera")
+                    .accessibilityLabel(isFollowing3D ? L10n.tr("hud.disable_3d_a11y") : L10n.tr("hud.enable_3d_a11y"))
 
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         isFollowing3D = false
                         session.stop()
                     } label: {
-                        Text("Stop")
+                        Text(L10n.tr("common.stop"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 20)
@@ -246,7 +249,7 @@ struct SimulationHUDView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "forward.fill")
                             .font(.caption2)
-                        Text("Skip")
+                        Text(L10n.tr("common.skip"))
                             .font(.caption.weight(.bold))
                     }
                     .foregroundStyle(WGPSTheme.mintInk)
@@ -258,7 +261,7 @@ struct SimulationHUDView: View {
                 .buttonStyle(.plain)
                 .transition(.scale.combined(with: .opacity))
             } else if session.realism.loopRoute {
-                Label("Loop", systemImage: "repeat")
+                Label(L10n.tr("common.loop"), systemImage: "repeat")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WGPSTheme.mint)
                     .padding(.horizontal, 8)
@@ -283,31 +286,24 @@ struct SimulationHUDView: View {
 
     private func arrivalClockText(for snapshot: RouteSnapshot) -> String {
         if snapshot.phase == .arrived {
-            return Date().formatted(date: .omitted, time: .shortened)
+            return L10n.formatClockTime(Date())
         }
-        guard snapshot.etaSeconds.isFinite, snapshot.etaSeconds >= 0 else {
-            return "--"
-        }
-        return Date().addingTimeInterval(snapshot.etaSeconds)
-            .formatted(date: .omitted, time: .shortened)
+        return L10n.formatArrivalTime(etaSeconds: snapshot.etaSeconds)
     }
 
     private func phaseStyle(_ phase: SimulationPhase) -> (color: Color, label: String) {
+        let color: Color
         switch phase {
-        case .cruising:
-            return (WGPSTheme.mint, "On the move")
-        case .slowingForTurn:
-            return (WGPSTheme.amber, "Slowing down")
-        case .slowingForJunction:
-            return (WGPSTheme.amber, "Slowing for junction")
-        case .stoppedAtLight(_, let remaining):
-            let secs = remaining.isFinite ? max(0, Int(ceil(remaining))) : 0
-            return (WGPSTheme.rose, "Red light · \(secs)s")
+        case .cruising, .arrived:
+            color = WGPSTheme.mint
+        case .slowingForTurn, .slowingForJunction:
+            color = WGPSTheme.amber
+        case .stoppedAtLight:
+            color = WGPSTheme.rose
         case .paused:
-            return (WGPSTheme.statusMuted, "Paused · Holding location")
-        case .arrived:
-            return (WGPSTheme.mint, "Arrived · Holding location")
+            color = WGPSTheme.statusMuted
         }
+        return (color, phase.localizedLabel)
     }
 
     private func telemetryCell(value: String, label: String, valueColor: Color, large: Bool) -> some View {

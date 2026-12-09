@@ -5,6 +5,7 @@ import WGPSCore
 /// Floating dark-glass live movement thumbstick with integrated Walk / Jog / Cycle / Drive mode selector.
 struct JoystickPad: View {
     @EnvironmentObject private var session: SpoofSession
+    @AppStorage(WGPSLanguage.defaultsKey) private var appLanguageRaw = WGPSLanguage.system.rawValue
 
     @State private var dragOffset: CGSize = .zero
     @State private var isEngaged = false
@@ -14,6 +15,7 @@ struct JoystickPad: View {
     private let knobSize: CGFloat = 44
 
     var body: some View {
+        let _ = appLanguageRaw
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 ForEach(TravelMode.allCases) { mode in
@@ -31,7 +33,7 @@ struct JoystickPad: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(mode.displayName)
+                    .accessibilityLabel(mode.localizedName)
                 }
 
                 Button {
@@ -45,7 +47,7 @@ struct JoystickPad: View {
                         .background(Circle().fill(WGPSTheme.controlFill))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Close joystick")
+                .accessibilityLabel(L10n.tr("joystick.close_a11y"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -119,7 +121,7 @@ struct JoystickPad: View {
                     )
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Live movement joystick, \(session.travelMode.displayName) mode")
+            .accessibilityLabel(L10n.tr("joystick.a11y_label", session.travelMode.localizedName))
         }
     }
 
